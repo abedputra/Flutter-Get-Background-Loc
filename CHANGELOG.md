@@ -1,3 +1,9 @@
+## Unreleased
+
+* Docs: the README is now short (install, quick start, presets, links); the details moved to pages
+  under [`doc/`](https://github.com/abedputra/Flutter-Get-Background-Loc/tree/main/doc). Installation
+  now uses `flutter pub add flutter_get_background_loc`.
+
 ## 0.11.1
 
 * **No Material import in the package.** `package:flutter/material.dart` is deprecated since Flutter 3.50
