@@ -61,3 +61,6 @@ migrate_working_dir/
 *.csv
 *.kmz
 *.kml
+
+# README screenshots: shown on pub.dev through absolute GitHub URLs, not shipped in the package
+doc/images/
