@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_get_background_loc/flutter_get_background_loc.dart';
 
 // Keeps the background entry point compiled into release builds.

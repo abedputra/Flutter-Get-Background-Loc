@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_get_background_loc/flutter_get_background_loc.dart';
+import 'package:flutter_get_background_loc/src/ui/plain_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -365,6 +366,33 @@ void main() {
       expect(out!.permission, LocationPermissionStatus.always);
     });
 
+    testWidgets('works without any Material ancestor (plain WidgetsApp)', (tester) async {
+      permission = 'denied';
+      install();
+      DisclosureOutcome? out;
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xFF006A6A),
+          pageRouteBuilder: <T>(RouteSettings s, WidgetBuilder b) =>
+              PageRouteBuilder<T>(settings: s, pageBuilder: (c, _, _) => b(c)),
+          home: Builder(
+            builder: (c) => GestureDetector(
+              onTap: () async => out = await BackgroundLocationDisclosure.requestWithDisclosure(c),
+              child: const Text('go'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('go'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PlainDialog), findsOneWidget);
+      expect(find.text('Background location access'), findsOneWidget);
+      await tester.tap(find.text('Decline'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PlainDialog), findsNothing);
+      expect(out!.accepted, isFalse);
+    });
+
     testWidgets('decline never triggers a system prompt; barrier does not dismiss', (tester) async {
       permission = 'denied';
       install();
@@ -378,7 +406,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(2, 2)); // outside the dialog
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(PlainDialog), findsOneWidget);
       await tester.tap(find.text('Decline'));
       await tester.pumpAndSettle();
       expect(calls, ['checkPermission']);
@@ -398,7 +426,7 @@ void main() {
       );
       await tester.tap(find.text('go'));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(PlainDialog), findsNothing);
       expect(calls, ['checkPermission']);
       expect(out!.shown, isFalse);
       expect(out!.accepted, isTrue);

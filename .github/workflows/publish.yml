@@ -1,0 +1,54 @@
+# Publishes to pub.dev when a version tag is pushed (automated publishing with a GitHub OIDC token).
+# The official reusable workflow `dart-lang/setup-dart/.github/workflows/publish.yml@v1` only
+# installs the Dart SDK; this is a Flutter plugin, so the job below follows the same pattern with
+# Flutter added: setup-dart provides the OIDC token for pub.dev, flutter-action provides the SDK.
+# pub.dev side: package Admin tab > Automated publishing > GitHub Actions, repository
+# abedputra/Flutter-Get-Background-Loc, tag pattern v{{version}}.
+name: Publish to pub.dev
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # required for the pub.dev OIDC token
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # Configures the pub.dev credentials from the GitHub OIDC token.
+      - uses: dart-lang/setup-dart@v1
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Check that the tag matches the pubspec version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(grep -E '^version:' pubspec.yaml | awk '{print $2}')"
+          echo "tag=$tag pubspec=$version"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag v$tag does not match pubspec.yaml version $version"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Dry run
+        run: dart pub publish --dry-run
+
+      - name: Publish
+        run: dart pub publish --force

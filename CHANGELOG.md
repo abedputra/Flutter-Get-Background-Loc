@@ -1,3 +1,20 @@
+## 0.11.1
+
+* **No Material import in the package.** `package:flutter/material.dart` is deprecated since Flutter 3.50
+  (pub.dev static analysis reported it as 3 issues). The built-in dialogs of
+  `LocationPermissionFlow`, `BackgroundLocationDisclosure` and `OemBackgroundHelper` (`OemGuideDialog`)
+  are now built with `package:flutter/widgets.dart` only, so they work the same in apps that use the
+  legacy Material library, `material_ui` or `cupertino_ui`, and the package gains no new dependency.
+  The look follows the calling context (text style from `DefaultTextStyle`, accent from
+  `DefaultSelectionStyle`, which `MaterialApp` sets to the primary color). The existing `builder` /
+  `promptBuilder` hooks still let an app show its own dialogs.
+* Tests and the example app use `package:material_ui` (dev dependency / example dependency only).
+* New test: the disclosure dialog works under a plain `WidgetsApp` without any Material ancestor.
+* GitHub Actions: CI (format, analyze, test, publish dry run) and tag-based publishing to pub.dev;
+  README "Releasing" section and screenshots.
+* Docs: README badges (pub version, pub points, likes, platforms, CI, license, flutter_lints) and a demo
+  video at the top (animated preview linking to `doc/videos/demo.mp4` on GitHub).
+
 ## 0.11.0
 
 Optional GNSS warm-up ("offline readiness"). Fully opt-in: nothing changes unless you call it.

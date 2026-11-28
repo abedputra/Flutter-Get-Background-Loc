@@ -1,6 +1,6 @@
 name: flutter_get_background_loc
 description: "Accurate background location for Flutter with GNSS quality metrics, fake-GPS detection, adaptive Kalman filtering and offline-safe uploads."
-version: 0.11.0
+version: 0.11.1
 
 repository: https://github.com/abedputra/Flutter-Get-Background-Loc
 issue_tracker: https://github.com/abedputra/Flutter-Get-Background-Loc/issues
@@ -30,6 +30,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  material_ui: ^1.11.1
 
 flutter:
   plugin:

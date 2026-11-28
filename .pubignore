@@ -64,3 +64,4 @@ migrate_working_dir/
 
 # README screenshots: shown on pub.dev through absolute GitHub URLs, not shipped in the package
 doc/images/
+doc/videos/

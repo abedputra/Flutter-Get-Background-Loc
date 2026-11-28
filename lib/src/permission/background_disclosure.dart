@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+
+import '../ui/plain_dialog.dart';
 
 import '../models/status_models.dart';
 import '../platform/flutter_get_background_loc_platform.dart';
@@ -94,15 +96,19 @@ class BackgroundLocationDisclosure {
   }) async {
     final message = texts.render(appName);
     if (builder != null) return builder(context, texts.title, message);
-    final r = await showDialog<bool>(
+    final r = await showPlainDialog<bool>(
       context: context,
       barrierDismissible: false, // an explicit choice is required
-      builder: (ctx) => AlertDialog(
-        title: Text(texts.title),
-        content: SingleChildScrollView(child: Text(message)),
+      builder: (ctx) => PlainDialog(
+        title: texts.title,
+        content: Text(message),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(texts.decline)),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(texts.accept)),
+          PlainDialogButton(label: texts.decline, onPressed: () => Navigator.of(ctx).pop(false)),
+          PlainDialogButton(
+            label: texts.accept,
+            filled: true,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
         ],
       ),
     );

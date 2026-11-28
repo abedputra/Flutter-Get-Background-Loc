@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+
+import '../ui/plain_dialog.dart';
 
 import '../platform/flutter_get_background_loc_platform.dart';
 import 'oem_models.dart';
@@ -172,7 +174,7 @@ class OemBackgroundHelper {
       open: () async => OemSettingsResult.fromMap(await p.openOemAutostartSettings()),
     );
 
-    await showDialog<void>(
+    await showPlainDialog<void>(
       context: context,
       useRootNavigator: useRootNavigator,
       builder: (ctx) {
@@ -205,7 +207,8 @@ class OemBackgroundHelper {
   static Future<void> resetGuide() async => _platform.setOemGuideConfirmed(false);
 }
 
-/// Default guide dialog: an [AlertDialog], so it follows the app theme.
+/// Default guide dialog. Built on the widgets layer only, so it works with the legacy Material
+/// library, `material_ui` and `cupertino_ui`; text style and accent follow the calling context.
 class OemGuideDialog extends StatefulWidget {
   /// Creates a OemGuideDialog.
   const OemGuideDialog({super.key, required this.guide});
@@ -222,35 +225,31 @@ class _OemGuideDialogState extends State<OemGuideDialog> {
   Widget build(BuildContext context) {
     final g = widget.guide;
     final t = g.texts;
-    return AlertDialog(
-      title: Text(g.title),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(g.intro),
-            const SizedBox(height: 12),
-            for (var i = 0; i < g.steps.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text('${i + 1}. ${g.steps[i]}'),
-              ),
-            const SizedBox(height: 8),
-            Text(t.footer, style: Theme.of(context).textTheme.bodySmall),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: g.confirmed,
-              onChanged: (v) => setState(() => g.confirmed = v ?? false),
-              title: Text(t.confirmLabel),
+    return PlainDialog(
+      title: g.title,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(g.intro),
+          const SizedBox(height: 12),
+          for (var i = 0; i < g.steps.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text('${i + 1}. ${g.steps[i]}'),
             ),
-          ],
-        ),
+          const SizedBox(height: 8),
+          Text(t.footer, style: const TextStyle(fontSize: 12, height: 1.33)),
+          PlainDialogCheck(
+            value: g.confirmed,
+            onChanged: (v) => setState(() => g.confirmed = v),
+            label: t.confirmLabel,
+          ),
+        ],
       ),
       actions: [
-        TextButton(onPressed: g.close, child: Text(t.laterLabel)),
-        FilledButton(onPressed: g.openSettings, child: Text(t.openLabel)),
+        PlainDialogButton(label: t.laterLabel, onPressed: g.close),
+        PlainDialogButton(label: t.openLabel, filled: true, onPressed: g.openSettings),
       ],
     );
   }

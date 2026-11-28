@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_get_background_loc/flutter_get_background_loc.dart';
+import 'package:flutter_get_background_loc/src/ui/plain_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Scriptable native side of the plugin MethodChannel.
@@ -134,7 +135,7 @@ void main() {
       );
       await tester.tap(find.text('go'));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(PlainDialog), findsNothing);
       expect(out!.needsOemGuide, isFalse);
       expect(out!.batteryOptimizationIgnored, isTrue);
       expect(native.calls, isNot(contains('requestDisableBatteryOptimization')));
@@ -165,13 +166,13 @@ void main() {
       await tester.tap(find.text('Open settings'));
       await tester.pumpAndSettle();
       expect(native.calls, contains('openOemAutostartSettings'));
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.byType(CheckboxListTile));
+      expect(find.byType(PlainDialog), findsOneWidget);
+      await tester.tap(find.byType(PlainDialogCheck));
       await tester.pump();
       await tester.tap(find.text('Later'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(PlainDialog), findsNothing);
       expect(out!.guideShown, isTrue);
       expect(out!.openedSettings, isTrue);
       expect(out!.userConfirmed, isTrue);
@@ -190,15 +191,15 @@ void main() {
       );
       await tester.tap(find.text('go'));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(PlainDialog), findsNothing);
       expect(out!.guideShown, isFalse);
       expect(out!.userConfirmed, isTrue);
 
       force = true;
       await tester.tap(find.text('go'));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.byType(CheckboxListTile)); // un-confirm
+      expect(find.byType(PlainDialog), findsOneWidget);
+      await tester.tap(find.byType(PlainDialogCheck)); // un-confirm
       await tester.pump();
       await tester.tap(find.text('Later'));
       await tester.pumpAndSettle();

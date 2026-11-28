@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_get_background_loc/flutter_get_background_loc.dart';
+import 'package:flutter_get_background_loc/src/ui/plain_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
@@ -340,7 +341,7 @@ void main() {
       await t.pumpAndSettle();
       expect(seen, [PermissionStep.rationale, PermissionStep.backgroundDisclosure]);
       expect(result.completed, isTrue);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(PlainDialog), findsNothing);
 
       // fully silent flow
       final p2 = _Platform();

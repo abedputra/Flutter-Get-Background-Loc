@@ -1,6 +1,16 @@
 # flutter_get_background_loc
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![pub package](https://img.shields.io/pub/v/flutter_get_background_loc.svg)](https://pub.dev/packages/flutter_get_background_loc)
+[![pub points](https://img.shields.io/pub/points/flutter_get_background_loc)](https://pub.dev/packages/flutter_get_background_loc/score)
+[![likes](https://img.shields.io/pub/likes/flutter_get_background_loc)](https://pub.dev/packages/flutter_get_background_loc/score)
+[![platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-blue.svg)](https://pub.dev/packages/flutter_get_background_loc)
+[![CI](https://github.com/abedputra/Flutter-Get-Background-Loc/actions/workflows/ci.yml/badge.svg)](https://github.com/abedputra/Flutter-Get-Background-Loc/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/LICENSE)
+[![style: flutter_lints](https://img.shields.io/badge/style-flutter__lints-40c4ff.svg)](https://pub.dev/packages/flutter_lints)
+
+[![Demo: live tracking with filtered accuracy, satellites and the battery vs accuracy chart](https://raw.githubusercontent.com/abedputra/Flutter-Get-Background-Loc/main/doc/images/demo_preview.gif)](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/videos/demo.mp4)
+
+*Live demo on an Android phone: filtered vs raw accuracy, satellites, C/N0 and the battery vs accuracy chart. Click the preview for the full 1:37 video.*
 
 A Flutter plugin for **accurate background location** on Android and iOS, with no third-party
 dependencies.
@@ -1163,8 +1173,8 @@ Flow of `ensureBackgroundPermission`:
 1. If not yet exempt, show the system "ignore battery optimisation" dialog, wait for the user to return
    to the app, then re-check.
 2. On a vendor device (Xiaomi/POCO/Redmi, Oppo/Realme, Vivo/iQOO, Huawei/Honor, Samsung, OnePlus, Asus,
-   Letv, HTC, Nokia, Tecno/Infinix/itel, Meizu) show an **English guide dialog** (`AlertDialog`, follows the
-   app theme) with vendor-specific steps: turn on *Autostart*, set the battery saver to *No restrictions*,
+   Letv, HTC, Nokia, Tecno/Infinix/itel, Meizu) show an **English guide dialog** (built on the widgets layer, so it works with the
+   legacy Material library, `material_ui` or `cupertino_ui`; pass a `builder` for your own design) with vendor-specific steps: turn on *Autostart*, set the battery saver to *No restrictions*,
    lock the app in Recent apps. **Open settings** opens the vendor page.
 3. Vendors **expose no API to read the Autostart state**, so the dialog has a checkbox *"I've set it up,
    don't remind me again"*. The choice is stored in native `SharedPreferences` (no `shared_preferences`
@@ -1455,6 +1465,35 @@ cd example && flutter run          # example app
 cd example && flutter build apk --debug
 cd example && flutter build ios --no-codesign --debug
 ```
+
+## Releasing
+
+Published versions cannot be deleted from pub.dev (they can only be retracted within 7 days), so check
+`pubspec.yaml` and `CHANGELOG.md` before every release.
+
+**First release (manual, once).** The first version must be published from a local checkout:
+
+```bash
+dart pub publish --dry-run   # must report 0 warnings
+dart pub publish
+```
+
+**Enable automated publishing (once).** On pub.dev open the package page, **Admin** tab,
+**Automated publishing**, enable **Publishing from GitHub Actions** with repository
+`abedputra/Flutter-Get-Background-Loc` and tag pattern `v{{version}}`.
+
+**Every next release.** `.github/workflows/publish.yml` runs on a pushed tag `vX.Y.Z`: it checks that
+the tag matches the `pubspec.yaml` version, then runs `flutter analyze`, `flutter test` and
+`dart pub publish --force` with a GitHub OIDC token (no secrets needed).
+
+1. Bump `version:` in `pubspec.yaml` (for example `0.11.1`) and add a `## 0.11.1` entry to `CHANGELOG.md`.
+2. Commit and push to `main` (`.github/workflows/ci.yml` runs the format check, analyze, tests and a
+   publish dry run on every push and pull request).
+3. Tag and push the tag; the tag must equal the pubspec version with a `v` prefix:
+
+   ```bash
+   git tag v0.11.1 && git push origin v0.11.1
+   ```
 
 ## License
 

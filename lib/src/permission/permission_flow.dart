@@ -4,7 +4,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+
+import '../ui/plain_dialog.dart';
 
 import '../models/status_models.dart';
 import '../platform/flutter_get_background_loc_platform.dart';
@@ -330,15 +332,19 @@ class LocationPermissionFlow {
   ) async {
     shown.add(step);
     if (builder != null) return builder(context, step, prompt);
-    final r = await showDialog<bool>(
+    final r = await showPlainDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: Text(prompt.title),
-        content: SingleChildScrollView(child: Text(prompt.body)),
+      builder: (ctx) => PlainDialog(
+        title: prompt.title,
+        content: Text(prompt.body),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(prompt.cancel)),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(prompt.confirm)),
+          PlainDialogButton(label: prompt.cancel, onPressed: () => Navigator.of(ctx).pop(false)),
+          PlainDialogButton(
+            label: prompt.confirm,
+            filled: true,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
         ],
       ),
     );
