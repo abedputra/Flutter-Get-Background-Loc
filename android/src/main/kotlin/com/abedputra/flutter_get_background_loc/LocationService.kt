@@ -1,0 +1,919 @@
+package com.abedputra.flutter_get_background_loc
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.Granularity
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import android.util.Log
+
+/**
+ * Persistent foreground service (type = location). Native side is ONLY the
+ * location source: it collects RAW fixes (+ GNSS metrics, IMU window, OS mock
+ * flags) and streams them to the headless background Dart isolate it hosts
+ * ([BackgroundEngine]). Filtering and uploading live exclusively in Dart.
+ *
+ * Survival strategy: startForeground + persistent notification, partial
+ * WakeLock, START_STICKY, stopWithTask=false, AlarmManager restart on
+ * onTaskRemoved/onDestroy, optional restart on boot, and a watchdog that
+ * re-registers the provider if no fix arrives for a while.
+ */
+class LocationService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.abedputra.flutter_get_background_loc.START"
+        const val ACTION_STOP = "com.abedputra.flutter_get_background_loc.STOP"
+        const val ACTION_UPDATE = "com.abedputra.flutter_get_background_loc.UPDATE"
+        private const val NOTIFICATION_ID = 47_811
+
+        @Volatile var isRunning = false; private set
+        @Volatile var startedAt = 0L; private set
+        @Volatile var lastFixAt = 0L; private set
+        @Volatile var fixCount = 0L; private set
+        @Volatile internal var lastFix: FixData? = null; private set
+        @Volatile var activeProvider: String? = null; private set
+        @Volatile var wakeLockHeld = false; private set
+        @Volatile var imuActive = false; private set
+        @Volatile internal var gnss: GnssMonitor? = null; private set
+        @Volatile private var instance: LocationService? = null
+        @Volatile var baroActive = false; private set
+
+        /**
+         * Switches fused priority (balanced while STILL, high otherwise). Called
+         * from the background isolate. Returns false when not applicable.
+         */
+        fun setPriority(balanced: Boolean, intervalMs: Long, minDistanceMeters: Float): Boolean {
+            val svc = instance ?: return false
+            val h = svc.handler ?: return false
+            h.post { svc.applyPriority(balanced, intervalMs, minDistanceMeters) }
+            return true
+        }
+
+        /**
+         * Applies the freshly saved config to the running tracking **in place** (tracking presets): the
+         * fused request is replaced under the same callback (no gap), the GNSS measurement listener is
+         * switched, GNSS status / IMU are started or stopped, and the background isolate is told. The
+         * service, its process, the notification and the background isolate are not restarted.
+         * Returns false when the service is not running (the caller then falls back to an update).
+         */
+        fun applyConfigLive(): Boolean {
+            val svc = instance ?: return false
+            val h = svc.handler ?: return false
+            h.post { svc.reconfigureLive() }
+            return true
+        }
+
+        /** Delivers fixes the OS is still batching (FusedLocationProviderClient.flushLocations). */
+        fun flush(): Boolean {
+            val svc = instance ?: return false
+            val h = svc.handler ?: return false
+            h.post { svc.flushFused() }
+            return true
+        }
+
+        @Volatile internal var overrideTitle: String? = null
+        @Volatile internal var overrideText: String? = null
+        private val reportedMissingIcons = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+        /** Re-post the notification from the stored settings (no tracking restart). */
+        fun refreshNotification() {
+            val svc = instance ?: return
+            val h = svc.handler ?: return
+            h.post { svc.reloadNotification() }
+        }
+
+        /** Runtime title/text override (`clear` returns to the configured text). */
+        fun setNotificationText(title: String?, text: String?, clear: Boolean) {
+            overrideTitle = if (clear) null else title
+            overrideText = if (clear) null else text
+            refreshNotification()
+        }
+
+        /** The user dismissed the (Android 14+) foreground notification. */
+        fun onNotificationDismissed() {
+            val svc = instance ?: return
+            val h = svc.handler ?: return
+            h.post { svc.repostNotification() }
+        }
+
+        @Volatile var locationEnabled = true; private set
+        @Volatile var balancedActive = false; private set
+
+        /** Is the app (process) visible to the user right now? */
+        private fun appInForeground(ctx: Context): Boolean {
+            return try {
+                val info = android.app.ActivityManager.RunningAppProcessInfo()
+                android.app.ActivityManager.getMyMemoryState(info)
+                info.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            } catch (_: Exception) {
+                true // unknown: let Android decide (the exceptions are caught in start())
+            }
+        }
+
+        /**
+         * Why the service cannot be started right now (null = ok).
+         *  - no location permission: Android 14 throws SecurityException for a
+         *    `location` foreground service;
+         *  - from the background (Android 12+) the same eligibility rules as the
+         *    restart scheduler apply: ACCESS_BACKGROUND_LOCATION and (exact alarms
+         *    or battery-optimisation exemption).
+         */
+        fun startBlockReason(ctx: Context): String? {
+            val fine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (!fine && !coarse) return "ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION not granted"
+            if (isRunning || appInForeground(ctx)) return null
+            return RestartScheduler.blockReason(ctx)?.let { "started from background: $it" }
+        }
+
+        /**
+         * Starts (or updates) the foreground service. Returns null when started,
+         * otherwise the reason it was NOT started (also reported as an `error`
+         * event: `startBlocked` / `startForegroundFailed`).
+         */
+        fun start(ctx: Context, action: String = ACTION_START): String? {
+            startBlockReason(ctx)?.let {
+                EventBus.error("startBlocked", it)
+                EventBus.status("startBlocked", it)
+                return it
+            }
+            return try {
+                val i = Intent(ctx, LocationService::class.java).setAction(action)
+                ContextCompat.startForegroundService(ctx, i)
+                null
+            } catch (e: Exception) {
+                // ForegroundServiceStartNotAllowedException (an IllegalStateException, Android 12+),
+                // SecurityException (Android 14 missing FGS-type permission), ...
+                val reason = "${e.javaClass.simpleName}: ${e.message}"
+                EventBus.error("startForegroundFailed", reason)
+                reason
+            }
+        }
+
+        fun stop(ctx: Context) {
+            ConfigStore.setWasRunning(ctx, false)
+            RestartScheduler.cancelKeepAlive(ctx)
+            ctx.stopService(Intent(ctx, LocationService::class.java))
+        }
+    }
+
+    private lateinit var config: ServiceConfig
+    private lateinit var locationManager: LocationManager
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var fused: FusedLocationProviderClient? = null
+    private var fusedCallback: LocationCallback? = null
+    private var gpsListener: LocationListener? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var imu: ImuMonitor? = null
+    private var baro: BaroMonitor? = null
+    private var balancedPriority = false
+    /** Balanced-power request: still / anchored low power, or the `balanced` base priority (power saver). */
+    /** A high-accuracy probe is temporarily overriding the balanced (low-power) request. */
+    private var probing = false
+    /** Balanced request actually registered right now (false during a probe). */
+    private val lowPowerNow get() = balancedPriority && !probing
+    private val useBalanced get() = lowPowerNow || config.priority == "balanced"
+    private fun measurementsWanted(balanced: Boolean) = config.enableGnssMeasurements && (!balanced || config.fullTrackingWhileStill)
+    private var balancedIntervalMs = 30_000L
+    private var balancedMinDistance = 20f
+    private var dispatchLock: PowerManager.WakeLock? = null
+    private var firstFixPending = false
+    private var providerReceiver: BroadcastReceiver? = null
+    private var lastNotificationUpdate = 0L
+    private var userStopped = false
+
+    /**
+     * Low-power silence probe. Some fused providers deliver nothing at balanced priority while
+     * the device moves (seen in a field drive: 17 min without a fix). Without fixes there is no
+     * motion evidence to leave low power, so after [Config.stillProbeIntervalMs] of silence we
+     * register a high-accuracy request for [Config.stillProbeDurationMs]. The fixes reach Dart,
+     * which either asks for high priority (moved) or lets the probe end (still parked).
+     */
+    private val silenceProbe = object : Runnable {
+        override fun run() {
+            val h = handler ?: return
+            val every = config.stillProbeIntervalMs
+            if (!isRunning || !balancedPriority || probing || every <= 0 || !locationEnabled) return
+            val since = SystemClock.elapsedRealtime() - lastFixElapsed
+            if (since < every) { h.postDelayed(this, every - since); return }
+            probing = true
+            reRegisterRequest()
+            EventBus.status("stillProbe", "No fix for ${since / 1000}s in low power, high-accuracy probe for ${config.stillProbeDurationMs / 1000}s")
+            h.postDelayed(probeEnd, config.stillProbeDurationMs)
+        }
+    }
+
+    private val probeEnd = Runnable {
+        if (!probing) return@Runnable
+        probing = false
+        // Dart did not ask for high priority during the probe: go back to the balanced request.
+        if (balancedPriority && isRunning) {
+            reRegisterRequest()
+            scheduleSilenceProbe()
+        }
+    }
+
+    private fun scheduleSilenceProbe() {
+        val h = handler ?: return
+        h.removeCallbacks(silenceProbe)
+        if (balancedPriority && config.stillProbeIntervalMs > 0) h.postDelayed(silenceProbe, config.stillProbeIntervalMs)
+    }
+
+    private fun cancelSilenceProbe() {
+        handler?.removeCallbacks(silenceProbe)
+        handler?.removeCallbacks(probeEnd)
+        probing = false
+    }
+
+    private fun reRegisterRequest() {
+        val client = fused
+        val looper = thread?.looper
+        if (client != null && looper != null) {
+            runCatching { client.flushLocations() }
+            runCatching { registerFused(client, looper) }
+        } else {
+            stopLocationUpdates()
+            startLocationUpdates()
+        }
+    }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val h = handler ?: return
+            // Balanced/still mode with a distance filter legitimately delivers nothing for a long time.
+            val stale = if (balancedPriority) maxOf(balancedIntervalMs * 10, 900_000L) else maxOf(config.intervalMs * 10, 120_000L)
+            val since = SystemClock.elapsedRealtime() - lastFixElapsed
+            if (config.useWakeLock && wakeLock?.isHeld != true) acquireWakeLock() // timeout re-acquire
+            // Location switched off in system settings: nothing to restart.
+            if (locationEnabled && isRunning && lastFixElapsed > 0 && since > stale) {
+                EventBus.status("watchdogRestart", "No fix for ${since / 1000}s, re-registering provider")
+                stopLocationUpdates()
+                startLocationUpdates()
+                lastFixElapsed = SystemClock.elapsedRealtime()
+            }
+            if (config.activityRecognition) ActivityMonitor.watchdog(this@LocationService, config.activityWatchdogMs)
+            // Slide the keep-alive restart alarm forward (it must only fire if this process dies).
+            val ka = config.restart.keepAliveMs
+            if (ka > 0 && SystemClock.elapsedRealtime() - keepAliveArmedAt > ka / 3) {
+                keepAliveArmedAt = SystemClock.elapsedRealtime()
+                RestartScheduler.armKeepAlive(this@LocationService)
+            }
+            h.postDelayed(this, 60_000)
+        }
+    }
+    private var lastFixElapsed = 0L
+    private var keepAliveArmedAt = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        config = ConfigStore.loadSafe(this) // memoised + prewarmed: cheap, never throws
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            userStopped = true
+            ConfigStore.setWasRunning(this, false)
+            RestartScheduler.cancelKeepAlive(this)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // 1. Promote to the foreground FIRST (Android kills the app ~10 s after
+        //    startForegroundService() otherwise). Uses the config loaded in onCreate.
+        if (!promoteToForeground()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // 2. Only now do the rest. Any failure is reported, never swallowed.
+        try {
+            val fresh = ConfigStore.loadSafe(this)
+            if (fresh !== config) {
+                config = fresh
+                createChannel()
+                promoteToForeground() // same id: refreshes the notification with the real config
+            }
+            if (!hasLocationPermission()) {
+                EventBus.error("permissionDenied", "ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION not granted")
+                ConfigStore.setWasRunning(this, false)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ConfigStore.setWasRunning(this, true)
+            RestartScheduler.clearBlocked(this)
+            if (!isRunning) {
+                startTracking()
+            } else if (intent?.action == ACTION_UPDATE) {
+                stopTracking(keepState = true)
+                startTracking()
+                ConfigStore.loadJson(this)?.let {
+                    EventBus.toBackground(mapOf("type" to "config", "config" to JsonUtil.toMap(it)))
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e("FlutterGetBackgroundLoc", "Service start failed", t)
+            EventBus.error("startFailed", "${t.javaClass.simpleName}: ${t.message}")
+            return START_NOT_STICKY.also { stopSelf() }
+        }
+        return START_STICKY
+    }
+
+    /**
+     * startForeground() with the full notification; if that cannot be built
+     * (bad icon / config) a minimal one is used - a service that was started
+     * with startForegroundService() MUST reach startForeground(). Returns false
+     * (and reports) when Android refuses.
+     */
+    private fun promoteToForeground(): Boolean {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        val notification = try {
+            createChannel()
+            buildNotification(null)
+        } catch (t: Throwable) {
+            // Must not touch NotificationSupport here: if its initializer failed, this
+            // path has to still produce a valid, channelled notification or Android
+            // throws CannotPostForegroundServiceNotificationException and kills the app.
+            Log.w("FlutterGetBackgroundLoc", "Falling back to a minimal notification: ${t.javaClass.simpleName}: ${t.message}", t)
+            val channelId = "flutter_get_background_loc"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    getSystemService(NotificationManager::class.java).createNotificationChannel(
+                        NotificationChannel(channelId, "Background location", NotificationManager.IMPORTANCE_LOW),
+                    )
+                }
+            }
+            val icon = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.stat_sys_warning
+            NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(icon)
+                .setContentTitle("Location tracking active")
+                .setContentText("Your location is being recorded in the background")
+                .setOngoing(true)
+                .setSilent(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .build()
+        }
+                return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            true
+        } catch (e: Exception) {
+            // Android 14+: SecurityException without location permission;
+            // Android 12+: ForegroundServiceStartNotAllowedException from background.
+            val reason = "${e.javaClass.simpleName}: ${e.message}"
+            EventBus.error("startForegroundFailed", reason)
+            RestartScheduler.blocked(this, reason)
+            false
+        }
+    }
+
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun startTracking() {
+        isRunning = true
+        if (startedAt == 0L) startedAt = System.currentTimeMillis()
+        val t = HandlerThread("fgbl-location").also { it.start() }
+        thread = t
+        val h = Handler(t.looper)
+        handler = h
+        if (config.useWakeLock) acquireWakeLock()
+        if (config.power.dispatchWakeLockMs > 0) {
+            dispatchLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FlutterGetBackgroundLoc:dispatch")
+                .apply { setReferenceCounted(false) }
+        }
+        locationEnabled = LocationManagerCompat.isLocationEnabled(locationManager)
+        registerProviderReceiver()
+        firstFixPending = true
+        BackgroundEngine.start(this, config.entrypointLibrary, config.entrypointFunction) // single owner of filtering + upload
+        if (config.enableGnssStatus) gnss = GnssMonitor(locationManager).also { it.start(h, config.enableFullTracking, config.enableGnssMeasurements) }
+        if (config.enableImu) {
+            imu = ImuMonitor(this).also { it.start(h) }
+            imuActive = imu?.active == true
+        }
+        if (config.barometer) {
+            baro = BaroMonitor(this).also { it.start(h) }
+            baroActive = baro?.active == true
+        }
+        if (config.activityRecognition) ActivityMonitor.register(this)
+        instance = this
+        balancedPriority = false
+        balancedActive = false
+        probing = false
+        startLocationUpdates()
+        lastFixElapsed = SystemClock.elapsedRealtime()
+        keepAliveArmedAt = SystemClock.elapsedRealtime()
+        RestartScheduler.armKeepAlive(this)
+        h.postDelayed(watchdog, 60_000)
+        h.postDelayed({ endFirstFixWait() }, 30_000) // never wait for an "accurate" fix forever
+        EventBus.status("started", activeProvider)
+    }
+
+    private fun stopTracking(keepState: Boolean = false) {
+        handler?.removeCallbacks(watchdog)
+        cancelSilenceProbe()
+        flushFused() // deliver batched fixes before unregistering
+        unregisterProviderReceiver()
+        stopLocationUpdates()
+        gnss?.stop()
+        gnss = null
+        imu?.stop()
+        imu = null
+        imuActive = false
+        baro?.stop()
+        baro = null
+        baroActive = false
+        ActivityMonitor.unregister(this)
+        instance = null
+        thread?.quitSafely()
+        thread = null
+        handler = null
+        releaseWakeLock()
+        runCatching { if (dispatchLock?.isHeld == true) dispatchLock?.release() }
+        dispatchLock = null
+        if (!keepState) {
+            isRunning = false
+            startedAt = 0L
+        }
+    }
+
+    private fun playServicesAvailable(): Boolean = try {
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** `setMaxUpdateDelayMillis` for the current mode (0 = no batching). */
+    private fun maxUpdateDelayMs(interval: Long): Long {
+        val p = config.power
+        if (!p.locationBatching) return 0
+        val send = config.sendIntervalMs
+        val sendSlow = send != null && send >= p.batchWhenSendIntervalMs
+        if (!useBalanced && !sendSlow) return 0
+        var delay = interval * p.maxUpdateDelayFactor
+        if (!useBalanced && send != null) delay = minOf(delay, maxOf(interval, send / 2))
+        delay = minOf(delay, maxOf(interval, p.maxUpdateDelayCapMs))
+        return if (delay > interval) delay else 0
+    }
+
+    private fun buildFusedRequest(): LocationRequest {
+        val interval = if (lowPowerNow) maxOf(balancedIntervalMs, config.intervalMs) else config.intervalMs
+        val priority = if (useBalanced) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
+        val minDistance = if (lowPowerNow) balancedMinDistance else config.distanceFilter
+        val b = LocationRequest.Builder(priority, interval)
+            .setMinUpdateIntervalMillis(if (lowPowerNow) interval / 2 else config.fastestIntervalMs)
+            .setMinUpdateDistanceMeters(minDistance)
+            .setGranularity(Granularity.GRANULARITY_FINE)
+            // First fix for the EKF must be fresh: never hand out a cached location.
+            .setMaxUpdateAgeMillis(0)
+            .setWaitForAccurateLocation(firstFixPending && !useBalanced)
+        val delay = maxUpdateDelayMs(interval)
+        if (delay > 0) b.setMaxUpdateDelayMillis(delay)
+        return b.build()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerFused(client: FusedLocationProviderClient, looper: Looper) {
+        // Re-using the same callback replaces the previous request (no gap, no lost batch).
+        val cb = fusedCallback ?: object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                // A batched delivery arrives as one list: process it in time order.
+                val list = result.locations.sortedBy { it.time }
+                val dl = dispatchLock
+                if (dl != null && config.power.dispatchWakeLockMs > 0) {
+                    runCatching { dl.acquire(config.power.dispatchWakeLockMs) }
+                }
+                list.forEachIndexed { i, l -> onLocation(l, lastInBatch = i == list.lastIndex) }
+            }
+        }
+        client.requestLocationUpdates(buildFusedRequest(), cb, looper)
+        fused = client
+        fusedCallback = cb
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocationUpdates() {
+        val looper: Looper = thread?.looper ?: return
+        val useFused = when (config.providerMode) {
+            "fused" -> true
+            "gps" -> false
+            else -> playServicesAvailable()
+        }
+        if (useFused) {
+            try {
+                registerFused(LocationServices.getFusedLocationProviderClient(this), looper)
+                activeProvider = "fused"
+                return
+            } catch (e: Exception) {
+                EventBus.error("fusedFailed", e.message)
+            }
+        }
+        try {
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    val dl = dispatchLock
+                    if (dl != null && config.power.dispatchWakeLockMs > 0) runCatching { dl.acquire(config.power.dispatchWakeLockMs) }
+                    onLocation(location)
+                }
+                override fun onProviderEnabled(provider: String) = EventBus.status("providerEnabled", provider)
+                override fun onProviderDisabled(provider: String) = EventBus.status("providerDisabled", provider)
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+            }
+            val interval = if (lowPowerNow) maxOf(balancedIntervalMs, config.intervalMs) else config.intervalMs
+            val minDistance = if (lowPowerNow) balancedMinDistance else config.distanceFilter
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDistance, listener, looper)
+            gpsListener = listener
+            activeProvider = "gps"
+        } catch (e: Exception) {
+            EventBus.error("gpsFailed", e.message)
+        }
+    }
+
+    /** First accurate fix arrived (or 30 s passed): stop waiting for "accurate" fixes. */
+    private fun endFirstFixWait() {
+        if (!firstFixPending) return
+        firstFixPending = false
+        val client = fused
+        val looper = thread?.looper
+        if (client != null && looper != null) runCatching { registerFused(client, looper) }
+    }
+
+    private fun flushFused() {
+        runCatching { fused?.flushLocations() }
+    }
+
+    private fun reconfigureLive() {
+        if (!isRunning) return
+        val h = handler ?: return
+        val fresh = ConfigStore.loadSafe(this)
+        val previous = config
+        config = fresh
+        // Sensors that a preset may switch on / off.
+        if (fresh.enableGnssStatus && gnss == null) {
+            gnss = GnssMonitor(locationManager).also { it.start(h, fresh.enableFullTracking, measurementsWanted(balancedPriority)) }
+        } else if (!fresh.enableGnssStatus && gnss != null) {
+            gnss?.stop()
+            gnss = null
+        }
+        gnss?.setMeasurements(h, wanted = measurementsWanted(balancedPriority), fullTracking = fresh.enableFullTracking,
+            pausedStatus = if (fresh.enableGnssMeasurements) "pausedWhileStill" else "disabled")
+        if (fresh.enableImu && imu == null) {
+            imu = ImuMonitor(this).also { it.start(h) }
+            imuActive = imu?.active == true
+        } else if (!fresh.enableImu && imu != null) {
+            imu?.stop()
+            imu = null
+            imuActive = false
+        }
+        // New interval / distance / priority / batching: replace the request in place.
+        val client = fused
+        val looper = thread?.looper
+        if (client != null && looper != null) {
+            runCatching { client.flushLocations() }
+            runCatching { registerFused(client, looper) }
+        } else {
+            stopLocationUpdates()
+            startLocationUpdates()
+        }
+        lastFixElapsed = SystemClock.elapsedRealtime()
+        EventBus.toBackground(mapOf("type" to "config", "config" to JsonUtil.toMap(ConfigStore.loadJson(this) ?: org.json.JSONObject())))
+        if (previous.preset != fresh.preset) EventBus.status("presetChanged", fresh.preset)
+    }
+
+    private fun applyPriority(balanced: Boolean, intervalMs: Long, minDistanceMeters: Float) {
+        if (!isRunning) return
+        val interval = if (intervalMs > 0) intervalMs.coerceAtLeast(1_000) else config.stillIntervalMs
+        val distance = if (minDistanceMeters > 0f) minDistanceMeters else config.stillMinDistanceMeters
+        if (balancedPriority == balanced && (!balanced || (balancedIntervalMs == interval && balancedMinDistance == distance))) return
+        cancelSilenceProbe()
+        balancedPriority = balanced
+        balancedActive = balanced
+        balancedIntervalMs = interval
+        balancedMinDistance = distance
+        // Deliver whatever is batched under the old request, then switch in place.
+        reRegisterRequest()
+        lastFixElapsed = SystemClock.elapsedRealtime()
+        scheduleSilenceProbe()
+        // GNSS measurements (full tracking in particular) keep the receiver tracking at 1 Hz: pause
+        // them while still, restore them (with full tracking when configured) on motion.
+        val h = handler
+        if (h != null) gnss?.setMeasurements(h, wanted = measurementsWanted(balanced), fullTracking = config.enableFullTracking)
+        EventBus.status("priorityChanged", if (balanced) "balanced" else "high")
+    }
+
+    private fun stopLocationUpdates() {
+        fusedCallback?.let { cb -> runCatching { fused?.removeLocationUpdates(cb) } }
+        fusedCallback = null
+        fused = null
+        gpsListener?.let { runCatching { locationManager.removeUpdates(it) } }
+        gpsListener = null
+    }
+
+    // ------------------------------------------------- location on/off (system)
+
+    private fun registerProviderReceiver() {
+        if (providerReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val enabled = LocationManagerCompat.isLocationEnabled(locationManager)
+                handler?.post { onLocationEnabledChanged(enabled) }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+            addAction(LocationManager.MODE_CHANGED_ACTION)
+        }
+        // System broadcasts are delivered even with RECEIVER_NOT_EXPORTED.
+        ContextCompat.registerReceiver(this, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        providerReceiver = r
+    }
+
+    private fun unregisterProviderReceiver() {
+        providerReceiver?.let { runCatching { unregisterReceiver(it) } }
+        providerReceiver = null
+    }
+
+    private fun onLocationEnabledChanged(enabled: Boolean) {
+        if (enabled == locationEnabled) return
+        locationEnabled = enabled
+        EventBus.status(if (enabled) "locationEnabled" else "locationDisabled", null)
+        if (enabled) {
+            // Re-arm the provider (and restart the stale clock) once GPS is back.
+            lastFixElapsed = SystemClock.elapsedRealtime()
+            stopLocationUpdates()
+            startLocationUpdates()
+        }
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(lastFix))
+        }
+    }
+
+    // ------------------------------------------------------- notification dismiss
+
+    private fun repostNotification() {
+        if (!config.notification.repostOnDismiss || !isRunning) return
+        EventBus.status("notificationDismissed", null)
+        runCatching {
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(lastFix), type)
+        }
+    }
+
+    private fun onLocation(loc: Location, lastInBatch: Boolean = true) {
+        if (firstFixPending && lastInBatch) endFirstFixWait()
+        val g = gnss
+        val fresh = g?.isFresh() == true
+        val mock = if (config.detectMock) MockDetector.check(this, loc, g?.usedInFix, fresh)
+            else MockDetector.Result(isMock = false, suspected = false, reasons = emptyList(), devOptions = null)
+        val (battery, charging) = if (config.readBattery) BatteryInfo.read(this) else Pair(null, null)
+        // IMU / barometer windows describe "now": attach them only to the newest fix of a batch.
+        val (imuRms, imuSamples) = if (lastInBatch) imu?.snapshot() ?: Pair(null, 0) else Pair(null, 0)
+        val pressure = if (lastInBatch) baro?.snapshot() else null
+        val fix = FixData(
+            latitude = loc.latitude,
+            longitude = loc.longitude,
+            timestamp = loc.time,
+            altitude = if (loc.hasAltitude()) loc.altitude else null,
+            accuracy = if (loc.hasAccuracy()) loc.accuracy.toDouble() else null,
+            verticalAccuracy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasVerticalAccuracy()) loc.verticalAccuracyMeters.toDouble() else null,
+            speed = if (loc.hasSpeed()) loc.speed.toDouble() else null,
+            speedAccuracy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond.toDouble() else null,
+            bearing = if (loc.hasBearing()) loc.bearing.toDouble() else null,
+            bearingAccuracy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees.toDouble() else null,
+            altitudeMsl = if (Build.VERSION.SDK_INT >= 34 && loc.hasMslAltitude()) loc.mslAltitudeMeters else null,
+            altitudeMslAccuracy = if (Build.VERSION.SDK_INT >= 34 && loc.hasMslAltitudeAccuracy()) loc.mslAltitudeAccuracyMeters.toDouble() else null,
+            provider = activeProvider ?: loc.provider,
+            isMock = mock.isMock,
+            mockSuspected = mock.suspected,
+            mockReasons = mock.reasons,
+            developerOptionsEnabled = mock.devOptions,
+            satellites = if (fresh) g?.satellites else null,
+            usedInFix = if (fresh) g?.usedInFix else null,
+            cn0 = if (fresh) g?.cn0 else null,
+            hdop = if (fresh) g?.hdop else null,
+            cn0Top4 = if (fresh) g?.cn0Top4 else null,
+            validMeasurements = g?.validMeasurements,
+            measurementCn0 = g?.measurementCn0,
+            pseudorangeRateUncertainty = g?.pseudorangeRateUncertainty,
+            fullTracking = g?.fullTrackingActive,
+            imuRms = imuRms,
+            imuSamples = if (imu != null && lastInBatch) imuSamples else null,
+            batteryLevel = battery,
+            isCharging = charging,
+            pressureHpa = pressure?.first,
+            baroAltitude = pressure?.second,
+            wifiOn = if (config.readWifiState) WifiState.isEnabled(this) else null,
+            preset = config.preset,
+        )
+        lastFix = fix
+        lastFixAt = System.currentTimeMillis()
+        // A "real" GNSS fix: raw GPS provider, or a fused fix while the receiver used satellites.
+        if (loc.provider == LocationManager.GPS_PROVIDER || (fresh && (g?.usedInFix ?: 0) > 0)) {
+            GnssFixClock.record(this, lastFixAt)
+        }
+        lastFixElapsed = SystemClock.elapsedRealtime()
+        fixCount++
+        // RAW only. Buffered natively until the background isolate is ready.
+        EventBus.toBackground(mapOf("type" to "location", "fix" to fix.toMap()))
+        updateNotification(fix)
+    }
+
+    // ---------------------------------------------------------------- wakelock
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FlutterGetBackgroundLoc:tracking").apply {
+            setReferenceCounted(false)
+            acquire(config.power.wakeLockTimeoutMs) // never unbounded; the watchdog re-acquires
+        }
+        wakeLockHeld = true
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        wakeLockHeld = false
+    }
+
+    // ------------------------------------------------------------ notification
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val n = config.notification
+            val ch = NotificationChannel(n.channelId, n.channelName, NotificationSupport.importance(n.importance)).apply {
+                setShowBadge(n.showBadge)
+                n.channelDescription?.let { description = it }
+                enableVibration(false)
+                setSound(null, null)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+    }
+
+    /** Reports each missing icon resource once per name (event `notificationIconMissing`). */
+    private fun reportIcon(kind: String, name: String?) {
+        if (name.isNullOrBlank() || NotificationSupport.resolveRes(this, name) != 0) return
+        if (reportedMissingIcons.add("$kind:$name")) {
+            EventBus.error("notificationIconMissing", "$kind icon \"$name\" not found in drawable/ or mipmap/: using the default")
+        }
+    }
+
+    private fun launchIntent(actionId: String? = null): Intent? =
+        packageManager.getLaunchIntentForPackage(packageName)?.also {
+            it.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            if (actionId != null) it.putExtra("fgbl_action", actionId)
+        }
+
+    private fun viewIntent(uri: String): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    private fun actionIntent(a: NotificationActionSpec, index: Int, flags: Int): PendingIntent? = when (a.type) {
+        "stop" -> PendingIntent.getService(
+            this, 1, Intent(this, LocationService::class.java).setAction(ACTION_STOP), flags,
+        )
+        "openApp" -> launchIntent(a.id)?.let { PendingIntent.getActivity(this, 100 + index, it, flags) }
+        "deepLink" -> a.uri?.let { PendingIntent.getActivity(this, 100 + index, viewIntent(it), flags) }
+        else -> PendingIntent.getBroadcast(
+            this, 100 + index,
+            Intent(this, NotificationActionReceiver::class.java).putExtra(NotificationActionReceiver.EXTRA_ID, a.id),
+            flags,
+        )
+    }
+
+    private fun buildNotification(fix: FixData?): Notification {
+        val n = config.notification
+        val live = fix != null && locationEnabled && n.showLiveDetails
+        val text = overrideText ?: if (!locationEnabled) {
+            n.locationDisabledText
+        } else if (fix != null && n.showLiveDetails) {
+            NotificationSupport.render(n.liveTextTemplate ?: NotificationSettings.DEFAULT_LIVE_TEXT, fix, n.mockLabel)
+        } else n.text
+        val title = overrideTitle ?: if (live && n.liveTitleTemplate != null) {
+            NotificationSupport.render(n.liveTitleTemplate, fix!!, n.mockLabel)
+        } else n.title
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        reportIcon("small", n.iconName)
+        reportIcon("large", n.largeIconName)
+        val b = NotificationCompat.Builder(this, n.channelId)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(NotificationSupport.smallIcon(this, n.iconName))
+            .setOngoing(n.ongoing)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationSupport.priority(n.importance))
+            .setVisibility(NotificationSupport.visibility(n.visibility))
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        if (n.bigText) b.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        n.subText?.let { b.setSubText(it) }
+        n.showTimestamp?.let { b.setShowWhen(it) }
+        n.color?.let { b.setColor(it); b.setColorized(n.colorized) }
+        NotificationSupport.largeIcon(this, n.largeIconName)?.let { b.setLargeIcon(it) }
+        when (n.tapAction) {
+            "none" -> {}
+            "deepLink" -> n.tapDeepLink?.let { b.setContentIntent(PendingIntent.getActivity(this, 0, viewIntent(it), flags)) }
+            else -> launchIntent()?.let { b.setContentIntent(PendingIntent.getActivity(this, 0, it, flags)) }
+        }
+        if (n.repostOnDismiss) {
+            // Android 14+: users can swipe foreground-service notifications away.
+            b.setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    this, 3, Intent(this, NotificationDismissReceiver::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        }
+        val custom = n.actions
+        if (custom != null) {
+            custom.take(3).forEachIndexed { i, a ->
+                actionIntent(a, i, flags)?.let { b.addAction(NotificationSupport.resolveRes(this, a.iconName), a.label, it) }
+            }
+        } else if (n.showStopAction) {
+            actionIntent(NotificationActionSpec("stop", n.stopActionLabel, "stop", null, null), 0, flags)
+                ?.let { b.addAction(0, n.stopActionLabel, it) }
+        }
+        return b.build()
+    }
+
+    private fun updateNotification(fix: FixData) {
+        val n = config.notification
+        if (!n.showLiveDetails || overrideText != null) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNotificationUpdate < n.liveUpdateIntervalMs) return
+        lastNotificationUpdate = now
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(fix))
+        }
+    }
+
+    /** Re-read the stored notification settings and re-post right away (runtime `updateNotification`). */
+    private fun reloadNotification() {
+        config = ConfigStore.loadSafe(this)
+        runCatching {
+            createChannel()
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(lastFix))
+        }
+    }
+
+    // --------------------------------------------------------------- lifecycle
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // The service normally keeps running (stopWithTask=false). Some OEMs
+        // kill it with the task anyway, so schedule a safety restart.
+        if (config.restartOnTaskRemoved && ConfigStore.wasRunning(this)) {
+            RestartScheduler.schedule(this, 5_000)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        overrideTitle = null
+        overrideText = null
+        stopTracking()
+        BackgroundEngine.stop()
+        EventBus.status("stopped", if (userStopped) "user" else null)
+        if (!userStopped && config.restartOnTaskRemoved && ConfigStore.wasRunning(this)) {
+            RestartScheduler.schedule(this, 10_000)
+        }
+        super.onDestroy()
+    }
+}

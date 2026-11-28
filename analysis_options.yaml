@@ -1,0 +1,17 @@
+# flutter_lints is a dev dependency only (see pubspec.yaml).
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # Every public member of the package is documented (pub.dev "Provide documentation").
+    public_member_api_docs: true
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - example/**
+
+formatter:
+  page_width: 100
