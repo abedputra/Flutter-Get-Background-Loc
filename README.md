@@ -41,7 +41,7 @@ or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  flutter_get_background_loc: ^0.11.1
+  flutter_get_background_loc: ^0.11.2
 ```
 
 ```dart

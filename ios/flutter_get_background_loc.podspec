@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'flutter_get_background_loc'
-  s.version          = '0.11.1'
+  s.version          = '0.11.2'
   s.summary          = 'Accurate background location (foreground service / background updates), fake GPS detection, filtering and sending.'
   s.description      = <<-DESC
 Accurate background location for Flutter with GNSS quality metrics, fake GPS detection, Kalman filtering and offline-safe HTTP sending.

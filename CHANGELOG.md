@@ -1,4 +1,4 @@
-## Unreleased
+## 0.11.2
 
 * Docs: the README is now short (install, quick start, presets, links); the details moved to pages
   under [`doc/`](https://github.com/abedputra/Flutter-Get-Background-Loc/tree/main/doc). Installation
