@@ -1,0 +1,478 @@
+{
+  "description": "Synthetic Eiffel Tower offsets replayed from a private indoor-still run. No real coordinates. Origin is the median of the first 30 seconds of raw fixes.",
+  "source_run_id": "20261129_124637",
+  "landmark": "Eiffel Tower",
+  "count": 23,
+  "duration_s": 1841.891,
+  "fixes": [
+    {
+      "t_s": 0.0,
+      "east": 0.0,
+      "north": 0.0,
+      "accuracy": 43.207,
+      "imuRms": 0.400788
+    },
+    {
+      "t_s": 5.257,
+      "east": 0.0,
+      "north": 0.0,
+      "accuracy": 43.207,
+      "imuRms": 0.031092,
+      "speed": 0.0
+    },
+    {
+      "t_s": 11.542,
+      "east": 3.651,
+      "north": -4.837,
+      "accuracy": 70.38,
+      "imuRms": 0.033056,
+      "speed": 0.0
+    },
+    {
+      "t_s": 241.337,
+      "east": 3.43,
+      "north": -13.077,
+      "accuracy": 49.978,
+      "imuRms": 0.021419
+    },
+    {
+      "t_s": 247.12,
+      "east": 3.43,
+      "north": -13.077,
+      "accuracy": 49.978,
+      "imuRms": 0.018591,
+      "speed": 0.0
+    },
+    {
+      "t_s": 253.373,
+      "east": 0.551,
+      "north": -1.935,
+      "accuracy": 40.543,
+      "imuRms": 0.020846,
+      "speed": 1.6737
+    },
+    {
+      "t_s": 258.504,
+      "east": 4.731,
+      "north": -12.687,
+      "accuracy": 57.556,
+      "imuRms": 0.02004,
+      "speed": 1.7857
+    },
+    {
+      "t_s": 788.916,
+      "east": 1.312,
+      "north": 3.558,
+      "accuracy": 20.0,
+      "imuRms": 0.020546
+    },
+    {
+      "t_s": 793.946,
+      "east": 1.312,
+      "north": 3.558,
+      "accuracy": 20.0,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 800.284,
+      "east": 1.158,
+      "north": 3.225,
+      "accuracy": 34.536,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 805.293,
+      "east": 1.147,
+      "north": 3.202,
+      "accuracy": 34.538,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1822.391,
+      "east": 1.224,
+      "north": 3.592,
+      "accuracy": 20.0,
+      "imuRms": 0.020546
+    },
+    {
+      "t_s": 1828.365,
+      "east": 1.224,
+      "north": 3.592,
+      "accuracy": 20.0,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1832.265,
+      "east": 2.404,
+      "north": 8.451,
+      "accuracy": 22.077,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1833.864,
+      "east": 3.607,
+      "north": 8.784,
+      "accuracy": 25.119,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1834.669,
+      "east": 3.099,
+      "north": 9.763,
+      "accuracy": 23.819,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1835.843,
+      "east": 3.0,
+      "north": 12.498,
+      "accuracy": 21.481,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1836.883,
+      "east": 2.901,
+      "north": 13.332,
+      "accuracy": 20.761,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1837.846,
+      "east": 2.879,
+      "north": 14.722,
+      "accuracy": 19.158,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1838.863,
+      "east": 2.879,
+      "north": 15.356,
+      "accuracy": 18.5,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1839.795,
+      "east": 2.934,
+      "north": 16.09,
+      "accuracy": 15.982,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1840.843,
+      "east": 2.801,
+      "north": 15.945,
+      "accuracy": 14.601,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    },
+    {
+      "t_s": 1841.891,
+      "east": 2.812,
+      "north": 16.112,
+      "accuracy": 13.346,
+      "imuRms": 0.020546,
+      "speed": 0.0
+    }
+  ],
+  "events": [
+    {
+      "t_s": -1.049,
+      "type": "start"
+    },
+    {
+      "t_s": 0.332,
+      "type": "motion",
+      "activity": null,
+      "state": "moving"
+    },
+    {
+      "t_s": 5.779,
+      "type": "motion",
+      "activity": "unknown",
+      "activityConfidence": 100,
+      "state": "moving"
+    },
+    {
+      "t_s": 5.797,
+      "type": "motion",
+      "activity": "still",
+      "activityConfidence": 100,
+      "state": "moving"
+    },
+    {
+      "t_s": 11.542,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 11.643,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 11.647,
+      "type": "motion",
+      "activity": "still",
+      "activityConfidence": 100,
+      "state": "still"
+    },
+    {
+      "t_s": 241.337,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 242.218,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 247.12,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 247.223,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 253.373,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 253.567,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 258.504,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 258.587,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 788.916,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 789.041,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 793.946,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 794.019,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 800.284,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 800.357,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 805.293,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 805.385,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1822.391,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1823.451,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1828.365,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1828.439,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1832.265,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1832.389,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1833.864,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1833.95,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1834.669,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1834.824,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1835.843,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1835.957,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1836.883,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1836.979,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1837.846,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1837.968,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1838.863,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1838.955,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1839.795,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1839.847,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1840.843,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1840.961,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1841.891,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 1841.955,
+      "type": "filter",
+      "activity": "still",
+      "activityConfidence": 100
+    },
+    {
+      "t_s": 2139.235,
+      "type": "stop"
+    }
+  ]
+}

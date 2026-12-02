@@ -24,8 +24,50 @@ production; everything not marked "off" is on.
 | Indoor score + state (0.11.0) | `indoor.robust.enabled` | `false` | both | legacy `indoorLikely` only, no `indoorState` |
 | Activity recognition | `motion.enableActivityRecognition` | `true` | both | not registered; IMU/speed drive the state machine |
 | Low-power while still | `motion.balancedWhileStill`, `motion.stillIntervalMs`, `motion.stillMinDistanceMeters` | `true` / 30 s / 20 m | both | priority never changes |
-| Low-power silence probe (0.11.0) | `motion.stillProbeIntervalMs` (0 = off), `motion.stillProbeDurationMs` | 120 s / 20 s | Android | low power ends only on motion evidence or the provider watchdog |
-| Leave the parked anchor on an outward trail (0.11.0) | `indoor.anchorTrailExitEnabled` (+ `anchorTrailMinFixes`, `anchorTrailMinStepMeters`, `anchorTrailFarStepMeters`, `anchorTrailMaxAccuracyMeters`) | `true` (3 / 2 m / 50 m / 20 m) | both | the anchor is left only on IMU / activity / Doppler motion |
+| Low-power silence probe (0.11.0) | `motion.stillProbeIntervalMs` (0 = off), `motion.stillProbeDurationMs` | 120 s / 20 s | Android | the probe stays on by default; it cannot declare moving alone (0.12.0) |
+| Stationary lock (0.12.0) | `motion.stationaryLockEnabled` | `true` | both | GNSS can move the published point while still; displacement can leave still |
+| Motion-trigger delay (0.12.0) | `motion.motionTriggerDelayMs` | 3 s | both | a moving activity leaves still immediately (no cancel-on-still) |
+| Activity-recognition updates (0.12.0) | `motion.activityRecognitionIntervalMs` (0 = transitions only) | 10 s | Android | Transition API only (often silent if already still) |
+| Activity startup grace (0.12.0) | `motion.activityStartupGraceMs` | 60 s | both | – |
+| Stationary-radius / geofence fallback (0.12.0) | `motion.stationaryGeofenceFallbackEnabled`, `stationaryRadiusMeters`, `stationaryRadiusMinFixes` | `true` / 150 m / 2 | both | only AR / IMU / Doppler can leave still |
+| Stationary wake sources (0.12.0) | `motion.stationaryWakeOnActivity`, `stationaryWakeOnImu`, `stationaryWakeOnDoppler` | all `true` | both | that source cannot leave still |
+| Implied-speed gate (0.12.0) | `filter.maxImpliedSpeedMps`, `filter.impliedSpeedFromPublishedEnabled` | 60 m/s / `true` | both | only the raw-to-raw `maxSpeedKmh` gate |
+| Odometer accuracy threshold (0.12.0) | `filter.odometerAccuracyThresholdMeters` | 20 m | both | every accepted step is counted (`0` also disables the accuracy filter) |
+| Start-in-still (0.13.0) | `motion.startupStillEnabled`, `startupStillMinConfidence`, `startupStillMinImuWindows`, `startupStillConfirmMs` | `true` / 80 / 2 / 3 s | both | wait for `stopTimeoutMs` (3 min) before the first still |
+| Startup publish hold (0.13.0) | `motion.startupHoldEnabled`, `motion.startupHoldTimeoutMs` | `true` / 15 s | both | publish the pre-timeout trail as soon as the filter is warm |
+| Lock-release gate (0.13.0) | `filter.lockReleaseGateEnabled`, `lockReleaseMinDistanceMeters`, `lockReleaseAccuracyFactor`, `lockReleaseMinFixes`, `odometerSkipLockReleaseHop` | `true` / 15 m / 1.0 / 3 / `true` | both | the first post-wake fix is published even if it is a far indoor snap |
+| Pin published point while locked (0.13.4) | `filter.pinPublishedWhileLocked` | `true` | both | a near-pin fix after a false wake can move the published still path while the odometer stays at 0 |
+| Pin distance release (0.13.4) | `filter.pinDistanceReleaseEnabled`, `pinDistanceReleaseMeters`, `pinDistanceReleaseAccuracyFactor`, `pinDistanceReleaseMinFixes` (`0` = off) | `true` / 25 m / 2.0 / 3 | both | without this, a real departure with no Doppler or activity agreement stays on the pin |
+| Pin max hold (0.13.4) | `filter.pinMaxHoldMs` (`0` = off) | 20 s | both | a departure whose fixes stay far from the pin but never form a 3-fix streak would be held indefinitely |
+| Pin IMU-sustained release (0.13.4) | `filter.pinImuReleaseEnabled`, `pinImuReleaseMinFixes` (`0` = off) | `true` / 3 | both | a walk or drive with IMU motion and a displaced trail would wait for Doppler or activity |
+| IMU-only wake, second source (0.13.4) | `filter.imuOnlyWakeSecondSourceEnabled`, `imuOnlyWakeMinStillMs`, `imuOnlyWakeConfirmMs` | `true` / 3 min / 10 s | both | after a long still an IMU bump alone can publish a far GNSS snap |
+| IMU-only confirm on one Doppler (0.13.4) | `filter.imuOnlyWakeConfirmOnUsableDoppler` | `true` | both | the second-source wait waits for the 3-fix GNSS moving streak |
+| Far Doppler first-fix departure (0.13.4) | `filter.lockReleaseFarDopplerMeters` (`0` = off) | `40` m | both | a departure after a long GNSS gap stays pinned until the trail or 3 far fixes |
+| Initial coarse fix (0.13.0) | `filter.initialFixEnabled`, `initialFixMaxAccuracyMeters`, `initialFixTimeoutMs`, `initialFixRefineAccuracyMeters` | `true` / 100 m / 30 s / 30 m | both | wait for a fix that already passes the quality gate (hAcc ≤ 15 m, or indoor-coarse ≤ 30 m) |
+| Initial coarse only at session start (0.13.4) | `filter.initialFixOnlyAtSessionStart` | `true` | both | a GNSS-gap reset could publish a mid-trip `initialCoarse` pin (a 77 m jump after a 131 s gap) |
+| Activity watchdog (0.13.0) | `motion.activityWatchdogMs`, `activityWatchdogBackoffEnabled`, `activityWatchdogMaxMs`, `activitySilenceDoesNotArmGeofence`, `activityDeadAfterSilentCycles`, `activityKeepaliveMinConfidence` | 180 s / `true` / 15 min / `true` / 2 / 80 | both | 600 s, no backoff, first silence could arm the geofence |
+| Still-probe backoff (0.13.0) | `motion.stillProbeBackoffEnabled`, `motion.stillProbeMaxIntervalMs` | `true` / 15 min | Android | probe every `stillProbeIntervalMs` (120 s) while locked |
+| Still-probe exact alarm (0.13.4) | `motion.stillProbeUseExactAlarm` | `true` | Android | inexact `setAndAllowWhileIdle` only (throttled to ~9 min in Doze) |
+| Doppler re-acquisition guard (0.13.1) | `motion.dopplerWakeIgnoreAfterAcquireMs`, `motion.dopplerAcquireGapMs` | 10 s / 5 s | both | the 1–5 m/s Doppler transient at a still-probe start can wake the lock |
+| Doppler wake corroboration (0.13.1) | `motion.stationaryDopplerWakeRequiresImu`, `dopplerWakeImuMinRms`, `dopplerWakeSustainedMs` (0 = off) | `true` / 1.5 m/s² / 20 s | both | Doppler alone (`gnssSpeedMinFixes` fixes) wakes the lock |
+| Doppler accuracy (0.13.4) | `motion.gnssSpeedMaxAccuracyMps`, `motion.gnssSpeedMinRatio` (`0` = ratio path off) | 1.5 m/s / 3.0 | both | samples with speed accuracy above 1.0 m/s were ignored (a field median was 1.2 m/s) |
+| Release gate on any wake (0.13.1) | `filter.wakeReleaseGateOnAnyWake` | `true` | both | the gate is armed only when the woken fix reaches the pin-release path (an early-rejected fix bypassed it) |
+| Odometer motion evidence (0.13.1) | `filter.odometerRequireMotionEvidence`, `odometerMotionEvidenceWindowMs` | `true` / 15 s | both | jitter is odometered whenever a fix is accepted |
+| Odometer net displacement (0.13.1) | `filter.odometerMinNetDisplacementMeters` (0 = off), `odometerNetWindowMs` | 8 m / 30 s | both | every accepted step is added |
+| Odometer reinit hop (0.13.1) | `filter.odometerSkipReinitHop` | `true` | both | the cluster / speed-jump re-initialisation hop is odometered |
+| Odometer Doppler consistency (0.13.1) | `filter.odometerDopplerConsistency` | `true` | both | a hop that Doppler contradicts is odometered in full |
+| Odometer hold when Doppler still (0.13.4) | `filter.odometerHoldWhenDopplerStill` | `true` | both | parked GNSS snaps and wander are added while activity still says `vehicle` |
+| Odometer vehicle needs speed or IMU (0.13.4) | `filter.odometerVehicleNeedsSpeedOrImu` | `true` | both | stale `vehicle` activity alone credits the odometer |
+| Odometer across a gap (0.13.2) | `filter.odometerPreserveAcrossGap` | `true` | both | a gap `reset()` zeroes the distance already driven |
+| Skip-hop cap (0.13.3) | `filter.odometerSkipHopMaxMeters`, `lockReleaseSkipHopOnlyFromStill` | 40 m / `true` | both | every post-wake hop is discarded (a 96–124 m real hop was lost) |
+| Skip-hop pin age (0.13.4) | `filter.odometerSkipHopMaxPinAgeMs` (`0` = motion evidence only, `< 0` = 0.13.3 any hop above the cap) | 30 s | both | a 50–100 m indoor snap after a long park was credited whenever it exceeded the 40 m cap |
+| Large-hop confirmation (0.13.4) | `filter.odometerConfirmLargeHop` / `filter.odometerLargeHopConfirmFixes` | `true` / 2 | both | a single bad fix far from the pin, with motion evidence, after a GNSS gap was credited (hundreds of metres) and never undone |
+| Release from the previous raw (0.13.2) | `filter.lockReleaseFromPreviousRaw`, `lockReleaseMaxAccuracyMeters`, `lockReleasePrevRawMaxAgeMs` | `true` / 25 m / 5 s | both | the trail measures from the pin, so a long park keeps the gate closed |
+| Vehicle fast release (0.13.2) | `filter.lockReleaseVehicleFastWake`, `lockReleaseFastSpeedMps`, `lockReleaseFastMinFixes`, `lockReleaseFastSpeedAccFactor`, `lockReleaseFastMaxGapMs` | `true` / 3 m/s / 2 / 2.0 / 3 s | both | released only through the trail (`lockReleaseMinFixes` consistent fixes) |
+| Spike agreement (0.13.2) | `filter.spikeAgreeFixes` (0 = off), `spikeAgreeRatio`, `spikeAgreeMaxAccuracyMeters` | 3 / 1.5 / 25 m | both | a smooth accuracy rise is rejected for as long as the median lags |
+| Spike rejection cap (0.13.2) | `filter.spikeMaxConsecutiveRejects` (0 = off) | 8 | both | a steadily rising accuracy is rejected indefinitely |
+| Leave the parked anchor on an outward trail (0.11.0, strict fallback in 0.12.0) | `indoor.anchorTrailExitEnabled` (+ `anchorTrailMinFixes`, `anchorTrailMinStepMeters`, `anchorTrailFarStepMeters`, `anchorTrailMaxAccuracyMeters`, `anchorTrailScaleMinStep`, `anchorTrailMinStepAccuracyFactor`) | `true` (3 / 2 m / 50 m / 20 m / `true` / 0.5) | both | the anchor is left only on IMU / activity / Doppler motion |
+| leavingAnchor consecutive fixes (0.12.0) | `indoor.leavingAnchorMinFixes` | 3 | both | `leavingAnchor` is true on the first fix outside the exit radius |
 | Barometer / floors | `barometer.enabled` | `true` | both | no sensor, altitude/floor fields `null` |
 | Wi-Fi radio state | `readWifiState` | `true` | Android | `wifiOn` never read (`null`) |
 | Battery level | `readBattery` | `true` | both | never read (`null`) |

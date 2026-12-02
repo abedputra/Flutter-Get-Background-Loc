@@ -215,7 +215,13 @@ void main() {
     // Anchor on a stationary spot, then the receiver settles 18 m away (inside the 25 m hold
     // radius, so the EKF - not the hold radius - refuses the fixes).
     LocationFilterEngine anchoredAtOrigin({IndoorConfig indoor = const IndoorConfig()}) {
-      final e = LocationFilterEngine(indoor: indoor);
+      // Re-anchor is an internal correction of a drifted anchor. The 0.12.0
+      // stationary lock pins the published point instead; disable it here so
+      // the 0.9.0 behaviour stays covered.
+      final e = LocationFilterEngine(
+        indoor: indoor,
+        motionConfig: const MotionConfig(stationaryLockEnabled: false),
+      );
       e.motion.onActivity('still', ts: ms(0));
       for (var i = 0; i < 40; i++) {
         e.process(fx(i));

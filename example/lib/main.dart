@@ -10,7 +10,8 @@ export 'package:flutter_get_background_loc/flutter_get_background_loc.dart'
 void main() => runApp(const ExampleApp());
 
 /// Example app: permissions, start / stop, presets, live streams, health, GNSS warm-up and the
-/// optional indoor / anchor / low-power options. See the package README for every option.
+/// optional indoor / anchor / low-power / 0.13.4 pin-and-odometer options. See the package
+/// README for every option.
 class ExampleApp extends StatelessWidget {
   /// Creates the example app.
   const ExampleApp({super.key});
@@ -48,6 +49,8 @@ class _ExamplePageState extends State<ExamplePage> {
   bool _robustIndoor = true; // opt-in indoor score / state
   bool _anchorTrailExit = true; // leave a parked anchor on an outward trail
   bool _stillProbe = true; // Android: high-accuracy probe after low-power silence
+  bool _pinWhileLocked = true; // 0.13.4: keep the published point on the lock pin
+  bool _confirmLargeHop = true; // 0.13.4: confirm a large odometer hop before adding it
 
   bool _running = false;
   bool _warming = false;
@@ -101,6 +104,13 @@ class _ExamplePageState extends State<ExamplePage> {
       motion: MotionConfig(
         stillProbeIntervalMs: _stillProbe ? 120000 : 0,
         stillProbeDurationMs: 20000,
+      ),
+      // 0.13.4 defaults: the published point stays on the pin while locked, and a
+      // large post-gap hop is held as LocationFilterEngine.pendingOdometerMeters
+      // until the next accepted fixes confirm it.
+      filter: FilterConfig(
+        pinPublishedWhileLocked: _pinWhileLocked,
+        odometerConfirmLargeHop: _confirmLargeHop,
       ),
     ),
   );
@@ -243,6 +253,29 @@ class _ExamplePageState extends State<ExamplePage> {
               unawaited(_applyOptions());
             },
           ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('Keep the published point on the pin while still'),
+            subtitle: const Text('FilterConfig.pinPublishedWhileLocked (0.13.4, default on)'),
+            value: _pinWhileLocked,
+            onChanged: (v) {
+              setState(() => _pinWhileLocked = v);
+              unawaited(_applyOptions());
+            },
+          ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('Confirm a large odometer hop before adding it'),
+            subtitle: const Text(
+              'FilterConfig.odometerConfirmLargeHop (0.13.4, default on). '
+              'A held hop is LocationFilterEngine.pendingOdometerMeters until confirmed.',
+            ),
+            value: _confirmLargeHop,
+            onChanged: (v) {
+              setState(() => _confirmLargeHop = v);
+              unawaited(_applyOptions());
+            },
+          ),
           const _Section('Position'),
           Text(
             f == null
@@ -251,7 +284,8 @@ class _ExamplePageState extends State<ExamplePage> {
                       '(+/- ${f.accuracy?.toStringAsFixed(1) ?? '?'} m)\n'
                       'Quality: ${f.quality?.name ?? '-'}   Motion: ${f.motionState ?? '-'}\n'
                       'Indoor: ${f.indoorState?.name ?? '-'} '
-                      '(score ${f.indoorScore.toStringAsFixed(2)})',
+                      '(score ${f.indoorScore.toStringAsFixed(2)})\n'
+                      'Odometer: ${f.odometer == null ? '-' : '${f.odometer!.toStringAsFixed(1)} m'}',
           ),
           const _Section('Motion'),
           Text(

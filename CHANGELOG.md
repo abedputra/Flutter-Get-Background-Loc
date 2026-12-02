@@ -1,3 +1,274 @@
+## 0.13.4
+
+Review fixes on top of 0.13.3 (the still probe, the 40 m skip-hop cap, mid-trip
+`initialCoarse`, Doze alarms, Doppler accuracy, and IMU-only wakes). Every change is
+configurable; defaults are documented in [`doc/configuration.md`](doc/configuration.md),
+[`doc/filtering.md`](doc/filtering.md) and [`doc/motion-and-power.md`](doc/motion-and-power.md).
+
+* **Still probe never starts the service cold.** When tracking should already be running
+  (`ConfigStore.wasRunning`), `ACTION_STILL_PROBE` is delivered through a non-exported
+  `BroadcastReceiver` and the service calls `startForeground` before it runs the probe.
+  If the user has stopped tracking, the probe is ignored and the service is not started.
+* **Skip-hop cap looks at pin age and motion evidence.** `filter.odometerSkipHopMaxPinAgeMs`
+  (default **30 s**; `0` = motion evidence only; negative = 0.13.3, any hop above the 40 m
+  cap is credited). A 50–100 m indoor snap after a long park is not counted; a mid-drive hop
+  or a departure with IMU / activity still is.
+* **A large hop is confirmed before it is odometered.** `filter.odometerConfirmLargeHop`
+  (default **`true`**) and `filter.odometerLargeHopConfirmFixes` (default **2**). A hop above
+  `odometerSkipHopMaxMeters` that passes the pin-age / motion-evidence check is held and
+  added once the next 2 accepted fixes stay farther than `max(cap, hop / 2)` from the point
+  before the hop; if a fix comes back near that point, the hop is dropped. Field check
+  (30 Nov, 18:25 WIB): after a ~16 min GNSS gap the phone came back ~1.5 km from the
+  parked pin, already driving at 6.6 m/s, and Competitor A independently credited ~1.45 km at
+  the same moment. That is real distance driven during the gap: it is still credited (2 s
+  later, same total 11,453.5 m in the replay). Without the guard, a single bad far fix with
+  motion evidence (synthetic test: 1.5 km away after a 51 s gap) was credited and never
+  undone; now it is not.
+* **No mid-trip `initialCoarse`.** `filter.initialFixOnlyAtSessionStart` (default `true`)
+  allows a provisional coarse pin only at session start. After `reset(keepOdometer: true)`
+  the first post-gap fix is not published as `initialCoarse`.
+* **Exact Doze alarm when permitted.** `motion.stillProbeUseExactAlarm` (default `true`)
+  uses `AlarmManager.setExactAndAllowWhileIdle` when `canScheduleExactAlarms()` is true,
+  and falls back to `setAndAllowWhileIdle` otherwise. `setAndAllowWhileIdle` is throttled
+  under Doze to about one alarm every **9 minutes**, which is why the inexact-only 0.13.3
+  probe could still be late. The `SCHEDULE_EXACT_ALARM` permission is already in the manifest.
+* **More Doppler samples are usable.** `motion.gnssSpeedMaxAccuracyMps` default is now
+  **1.5 m/s** (was 1.0; a field median was 1.2 m/s) and `motion.gnssSpeedMinRatio` (default
+  **3.0**, `0` disables) also accepts a sample when `speed / speedAccuracy` meets the ratio.
+  The treadmill replay still shows **0 m** of false odometer during the still phase.
+* **The published point stays on the pin while locked.** `filter.pinPublishedWhileLocked`
+  (default **`true`**) keeps the published latitude/longitude on the lock pin until the
+  release gate passes. A still segment no longer accumulates a path while the odometer
+  stays at 0 (treadmill replay: **0.0 m** published path during still). To avoid holding a
+  real departure, three extra release paths fire even without Doppler or activity
+  agreement: **distance** (`pinDistanceReleaseMinFixes` 3 fixes farther than
+  `max(25 m, 2 × accuracy)`), **max hold** (`pinMaxHoldMs`, 20 s continuously far from the
+  pin), and **IMU-sustained** (`pinImuReleaseMinFixes` 3 displaced fixes with IMU motion).
+  A 276 s `pinnedRelease` stretch on the 29 Nov drive was a stop (GNSS within 6 m, speed 0,
+  quiet IMU); counting only holds where the raw fix is more than 15 m from the pin, the
+  longest hold on real driving is **1.0–2.0 s**.
+* **IMU-only wake after a long still.** `filter.imuOnlyWakeSecondSourceEnabled` (default
+  `true`), `imuOnlyWakeMinStillMs` (**3 min**), `imuOnlyWakeConfirmMs` (**10 s**): after a
+  still of at least 3 minutes, an IMU-only wake does not publish a jump larger than the
+  lock-release near radius until activity recognition or Doppler confirms. A late confirm
+  is still accepted (safer than leaving a real departure pinned). A single usable
+  Doppler sample at or above `gnssMovingSpeedMps` can confirm this wait
+  (`filter.imuOnlyWakeConfirmOnUsableDoppler`, default `true`).
+* **Odometer does not grow while Doppler says still.**
+  `filter.odometerHoldWhenDopplerStill` (default `true`) ignores a reported GNSS
+  speed below `gnssStillSpeedMps` (even when `speedAccuracy` is poor). Stale
+  `vehicle` activity is not enough on its own (`odometerVehicleNeedsSpeedOrImu`,
+  default `true`); walking / on-foot / running is still counted. A min-net commit
+  is also capped by the Doppler consistency limit so an 80 m parked snap cannot
+  bypass it. On the 30 Nov field replay the long park (13:50–18:25) and the
+  18:41–18:56 stop go from **111 m / 118 m** of odometer to **0 m**.
+* **A far, usable Doppler departure can publish on the first fix.**
+  `filter.lockReleaseFarDopplerMeters` (default **40 m**, above typical indoor
+  still-probe wander) with usable Doppler at or above `lockReleaseFastSpeedMps`
+  wakes the lock and releases the pin in one sample. This cut the 30 Nov 18:25
+  departure from 12.4 s to **10.4 s** (the first good raw fix). A 20 m / 2.3 m/s
+  still-probe-like fix is intentionally not enough, so the treadmill still-path
+  stays at **0 m**.
+* **Replay tool.** `dart run tool/replay_published.dart <fixes.csv> <events.csv> <out.csv>`
+  runs this version of the filter engine over a raw-fixes CSV (the same columns the
+  package tests use). Optional environment overrides, merged onto the defaults:
+  `REPLAY_FILTER_JSON` and `REPLAY_MOTION_JSON` (JSON objects). The tool ships with
+  the package and does not include any private logs.
+
+## 0.13.3
+
+Field-run fixes from a 5 h 22 min outdoor run (13:34–18:56 WIB, both apps on one phone;
+4.6 h parked indoors with every raw fix at 100–350 m accuracy). Every change is configurable;
+defaults are documented in [`doc/configuration.md`](doc/configuration.md).
+
+* **The odometer no longer discards real distance.** The release / wake skip-hop used to drop the
+  whole hop from the pinned point to the first released fix. When the car started rolling while the
+  lock still held (Doppler accuracy 2–7 m/s, so Doppler was unusable; activity reported still), that
+  hop was real travel: the run lost **123.7 m + 96.3 m + 31.9 m** of 5.8 km. Now a hop is discarded
+  only when it is a residual snap: `filter.odometerSkipHopMaxMeters` (default **40 m**). A larger hop
+  is credited, and `filter.lockReleaseSkipHopOnlyFromStill` (default `true`) keeps a mid-drive IMU
+  bump from arming the skip at all. 0 = always skip (0.13.2 behaviour).
+* **The still/balanced silence probe survives Doze.** It was a `Handler.postDelayed` only, which is
+  deferred while the CPU sleeps: with a 120 s interval the run saw probes after **875 / 733 / 546 s**
+  and one **50-minute** gap with no fix. It is now also armed with
+  `AlarmManager.setAndAllowWhileIdle` (cancelled as soon as a fix arrives), so a parked phone keeps
+  probing while the device dozes.
+* **Tests.** Unit tests for the hop cap (a 120 m hop is credited, an 18 m snap is skipped) and a
+  replay of the field run (`test/replay/run_20261130_133423_replay_test.dart`, Eiffel offsets). Replay
+  odometer 11877 m, no decrease across the 4.6 h still and the gaps (field 0.13.2: 10191 m).
+
+Bench note: `analyze_moving.py` no longer scores held / pinned points as observations (they repeat
+the last known position) and reports the odometer against a **moving** reference, so a parked
+phone's multipath wander no longer makes a correct odometer look 15 % short. On this run the
+corrected figures are cross-track p95 **4.1 m** (was reported as a 1450 m maximum) and odometer
+**99.7 %** of the moving reference.
+
+## 0.13.2
+
+Fixes from the outdoor drive replay (synthetic Eiffel Tower offsets of the 29 Nov run): the odometer
+no longer goes back to zero after a GNSS gap, the lock-release gate no longer holds real driving for
+tens of seconds, and the accuracy-spike gate no longer rejects a smooth accuracy rise for 24 s. Every
+change is configurable; defaults are documented in [`doc/configuration.md`](doc/configuration.md) and
+[`doc/filtering.md`](doc/filtering.md#release-gate-and-spike-gate-0132).
+
+* **Odometer across a gap** (`filter.odometerPreserveAcrossGap`, default `true`). A `reset()` after a
+  gap longer than `resetAfterGapMs`, and a mid-run `updateConfig` / `setPreset`, keep the distance
+  already driven. The distance travelled *during* the gap is not guessed: the first post-gap fix is a
+  skip-hop, so the odometer can lag reality but never over-counts. An explicit reset still zeroes it.
+  Set `false` for the 0.13.1 behaviour.
+* **Release gate from the previous raw fix** (`filter.lockReleaseFromPreviousRaw`, default `true`;
+  `lockReleaseMaxAccuracyMeters` 25 m, `lockReleasePrevRawMaxAgeMs` 5 s). The trail used to measure
+  its first step from the pinned point, so after a long park the implied speed looked too low and the
+  gate stayed closed until the car was ~90 m away. A stale or coarse reference is not used: the fix
+  becomes a seed and the trail still needs `lockReleaseMinFixes` valid steps.
+* **Vehicle fast release** (`filter.lockReleaseVehicleFastWake`, default `true`;
+  `lockReleaseFastSpeedMps` 3 m/s, `lockReleaseFastMinFixes` 2, `lockReleaseFastSpeedAccFactor` 2.0,
+  `lockReleaseFastMaxGapMs` 3 s). Doppler `speedAccuracy` of 0 is treated as missing (many Android
+  plugins send 0), and a missing one always needs the full streak. A soft veto holds the fast path
+  only while the OS reports `still`, the IMU is quiet **and** Doppler is weak, so a real departure is
+  not delayed. A coarse fix never opens the gate.
+* **Spike agreement** (`filter.spikeAgreeFixes` 3, `spikeAgreeRatio` 1.5,
+  `spikeAgreeMaxAccuracyMeters` 25 m) and **rejection cap** (`filter.spikeMaxConsecutiveRejects` 8).
+  A run of rejected fixes is accepted when it agrees in accuracy, moves consistently and stays within
+  the absolute cap; a steadily rising accuracy that never agrees is accepted after the cap. `0`
+  disables each option (0.13.1 behaviour).
+* **Tests.** Unit tests for the odometer gap, the release gate (fast path, `speedAccuracy` 0,
+  soft veto, coarse guard, `isVehicleActivity`) and the spike gate, plus a replay of the drive
+  (`test/replay/run_20261129_160447_replay_test.dart`) run twice: with the fixture's 0.5 m/s
+  `speedAccuracy` and with a realistic 1.5 m/s.
+
+Replay numbers (same fixes): 0.13.1-equivalent odometer 11.9 km and a release hold of hundreds of
+seconds; 0.13.2 odometer 16.2 km, longest hold 1.8 s, longest spike streak 2.
+
+## 0.13.1
+
+False-wake and false-distance fixes from a treadmill run (phone lying still on a running treadmill
+for 12 minutes: about 23 m of false odometer during the still phase in 0.13.0, 0 m in the new
+replay test). Every change is configurable; defaults are documented in
+[`doc/configuration.md`](doc/configuration.md), [`doc/filtering.md`](doc/filtering.md#odometer-0131)
+and [`doc/motion-and-power.md`](doc/motion-and-power.md).
+
+* **Doppler re-acquisition guard** (`motion.dopplerWakeIgnoreAfterAcquireMs`, default 10 s;
+  `motion.dopplerAcquireGapMs`, default 5 s). While locked, Doppler speed is ignored right after a
+  GNSS (re-)acquisition such as a still-probe start, where 1–5 m/s transients were seen on a still
+  phone.
+* **Doppler wake needs corroboration** (`motion.stationaryDopplerWakeRequiresImu`, default `true`;
+  `dopplerWakeImuMinRms` 1.5 m/s²; `dopplerWakeSustainedMs` 20 s). While locked, Doppler alone
+  wakes only with IMU RMS ≥ 1.5, a moving (or pending moving) activity, or 20 s of sustained
+  Doppler motion, so a smooth low-IMU vehicle still wakes. Walking (IMU / AR) is unchanged.
+* **Release gate on any wake** (`filter.wakeReleaseGateOnAnyWake`, default `true`). The lock-release
+  gate and the odometer skip-hop now apply to the first fix after any still-to-moving wake, even
+  when that fix is rejected early by the stationary anchor (previously the gate could be bypassed
+  and a ~25 m indoor snap odometered).
+* **Odometer rules** (all `filter.*`): `odometerRequireMotionEvidence` (`true`, window
+  `odometerMotionEvidenceWindowMs` 15 s), `odometerMinNetDisplacementMeters` (8 m over
+  `odometerNetWindowMs` 30 s; jitter around one spot is not counted, the odometer lags real travel
+  by up to 8 m), `odometerSkipReinitHop` (`true`; cluster / speed-jump re-init hops are not
+  counted) and `odometerDopplerConsistency` (`true`; a step is capped at
+  `(speed + speedAccuracy) × dt + accuracy` when Doppler is usable).
+* **`wakeSource` diagnostics.** `LocationFix.wakeSource`, `FilterResult.toMap()['wakeSource']` and
+  `MotionUpdate.wakeSource` report what woke the device out of the lock (`imu`, `doppler`,
+  `activity`, `displacement`, `geofence`); `MotionTracker.wakeCount` / `lastWakeSource` expose it
+  to custom pipelines. The `pinnedRelease` detail names the wake source.
+* **Behaviour change.** A parked phone with low IMU and no activity recognition now needs 20 s of
+  Doppler motion (or the 150 m geofence fallback) to leave still. Set
+  `stationaryDopplerWakeRequiresImu: false` and `dopplerWakeIgnoreAfterAcquireMs: 0` for the
+  0.13.0 wake behaviour, and the odometer options above to `false` / `0` for the 0.13.0 odometer.
+* Tests: synthetic Eiffel Tower replay of the treadmill run (`run_20261129_141602`), unit tests for
+  the Doppler guards, the wake-armed gate, the odometer rules and the option round-trip.
+
+## 0.13.0
+
+Startup still / publish hold, a post-unlock release gate, a provisional initial location at Start,
+activity-watchdog backoff and still-probe backoff. Defaults are documented in
+[`doc/configuration.md`](doc/configuration.md),
+[`doc/motion-and-power.md`](doc/motion-and-power.md) and [`doc/filtering.md`](doc/filtering.md).
+The Android still probe stays **on** by default (`stillProbeIntervalMs: 0` turns it off).
+
+* **Start-in-still** (`motion.startupStillEnabled`, default `true`). If the OS activity is `still`
+  at or above `startupStillMinConfidence` (80) and IMU RMS has been at or below `imuStillRms` for
+  `startupStillMinImuWindows` (2) windows, the motion state enters `still` and the pin applies
+  immediately — it no longer waits for `stopTimeoutMs` (3 min) at the beginning of a session.
+  Mid-drive starts are unchanged: a moving activity or IMU already above the motion threshold
+  aborts this path. `stopTimeoutMs` still governs moving to still during a trip.
+* **Startup publish hold** (`motion.startupHoldEnabled`, default `true`, `startupHoldTimeoutMs`
+  15 s). Once IMU or activity has reported still, wandering GNSS is not published until still is
+  confirmed, motion is corroborated, or the timeout elapses. At most the first good fix is
+  published, then held. GNSS-only sessions (no IMU / activity still evidence) are unchanged.
+* **Lock-release gate** (`filter.lockReleaseGateEnabled`, default `true`). After a corroborated
+  wake leaves still, the pin stays the published point until a new fix is within
+  `max(lockReleaseMinDistanceMeters, accuracy x lockReleaseAccuracyFactor)` (15 m / 1.0) of the
+  pin, or `lockReleaseMinFixes` (3) consecutive consistent walking-or-faster fixes (or Doppler at
+  walking pace) agree. A geofence-confirmed departure is already corroborated and is not re-held.
+  `filter.odometerSkipLockReleaseHop` (default `true`) does not add the hop from the pin to the
+  first released fix to the odometer. New filter decisions: `pinnedRelease`, `startupHold`.
+* **Activity watchdog** default `activityWatchdogMs` is now **180 s** (was 600 s), with
+  `activityWatchdogBackoffEnabled` (default `true`, cap `activityWatchdogMaxMs` 15 min). If the
+  last activity was `still` at high confidence, the first quiet stretch re-registers but does
+  **not** arm the 150 m geofence fallback until `activityDeadAfterSilentCycles` (2) silent cycles.
+* **Still-probe backoff** (`motion.stillProbeBackoffEnabled`, default `true`). While locked and
+  activity recognition is confidently still (and the IMU is still), the probe interval grows
+  from `stillProbeIntervalMs` (120 s) up to `stillProbeMaxIntervalMs` (15 min). It resets on a
+  corroborated wake, a moving activity, IMU motion, or a dead AR source. Probe status events
+  include `intervalMs` and `nextIntervalMs`.
+* **Initial coarse fix** (`filter.initialFixEnabled`, default `true`). At Start, a first location
+  may be published as soon as a fix at or below `initialFixMaxAccuracyMeters` (100 m) arrives,
+  within `initialFixTimeoutMs` (30 s) of the first processed sample — even when it is too coarse
+  for the normal quality gate (for example indoor hAcc 40–70 m, previously `rejectedAccuracyNoHdop`
+  until a later probe). The fix is flagged `FilterDecision.initialCoarse` (`quality = coarse`) and
+  is not added to the odometer. When a later fix is at or below `initialFixRefineAccuracyMeters`
+  (30 m, the indoor coarse cap) the pin is moved to that better point as `initialRefine`; that hop
+  is not odometered and does not trigger moving. Real AR / IMU / Doppler wakes still leave the lock
+  through the release gate, and mid-drive starts are unchanged.
+* Tests: synthetic Eiffel Tower replay of indoor runs `20261129_110116` and `20261129_124637`, plus
+  startup still / hold, lock-release, AR-silence, probe-backoff, initial-coarse / refine, and
+  coarse-then-walk / coarse-then-drive cases. Existing drive-after-parking, mid-drive start, walking
+  release, and the `20261129_083900` replay stay green.
+
+## 0.12.0
+
+Stationary lock, implied-speed gate and a practical activity-recognition fix. Defaults are
+documented in [`doc/configuration.md`](doc/configuration.md),
+[`doc/motion-and-power.md`](doc/motion-and-power.md) and [`doc/filtering.md`](doc/filtering.md).
+The Android still probe stays **on** by default (`stillProbeIntervalMs: 0` turns it off) but can
+no longer declare the device moving by itself.
+
+* **Stationary lock** (`motion.stationaryLockEnabled`, default `true`). While the motion state is
+  `still`, the last published point is pinned and no new positions are emitted. GNSS displacement
+  cannot leave still. The device leaves still only on:
+  * a moving OS activity sustained for `motion.motionTriggerDelayMs` (default 3 s; a return to
+    `still` before the delay cancels the wake);
+  * sustained IMU RMS above the motion threshold (`motion.stationaryWakeOnImu`);
+  * GNSS Doppler speed at walking pace for `gnssSpeedMinFixes` consecutive fixes, typically after
+    a still-probe wake (`motion.stationaryWakeOnDoppler`);
+  * a large-radius / geofence-style fallback (`motion.stationaryRadiusMeters`, default 150 m,
+    `stationaryRadiusMinFixes: 2`) **only** when activity recognition is unavailable or silent.
+    Implied speed from the pin must stay at walking pace or above and at or below
+    `filter.maxImpliedSpeedMps`, so an indoor teleport cannot take this path.
+* **Activity recognition (Android).** The previous Transition API never fired if the phone was
+  already still when tracking started, so `activity` stayed `null` and the watchdog kept
+  re-registering. The plugin now also registers periodic Activity Recognition *updates*
+  (`motion.activityRecognitionIntervalMs`, default 10 s) with explicit `PendingIntent`s
+  (`FLAG_MUTABLE` on Android 12+) and non-exported receivers, logs registration / permission /
+  failures, and forwards a `confidence` (0–100) plus an `activityStatus` health event to Dart.
+* **Implied-speed gate** (`filter.maxImpliedSpeedMps`, default 60 m/s,
+  `impliedSpeedFromPublishedEnabled: true`) against the last *published or held* point, including
+  after an EKF re-init, with no accuracy margin. The raw-to-raw `maxSpeedKmh` gate is unchanged.
+* **Odometer accuracy threshold** (`filter.odometerAccuracyThresholdMeters`, default 20 m):
+  published distance is only accumulated when the current fix is at least this accurate.
+  `LocationFix.odometer` carries the running total.
+* **Anchor trail exit** is a strict fallback: the minimum outward step is accuracy-scaled
+  (`indoor.anchorTrailScaleMinStep`, default `true`, factor 0.5), the path must be mostly
+  straight and at least walking pace, and `onDisplacement` no longer leaves still. 
+  `indoor.leavingAnchorMinFixes` (default 3) must elapse before `leavingAnchor` is true. A still
+  probe returns to low power unless a corroborated wake has already left still.
+* New diagnostic fields on `LocationFix` / `FilterResult` / `MotionUpdate`: `imuRms` (already
+  present), `activityConfidence`, `filterDecision`, `distanceToAnchor`, `leavingAnchor`,
+  `odometer`. New filter decision: `pinned`.
+* Tests: synthetic Eiffel Tower replay of an indoor still run (must stay pinned, false distance
+  under 25 m, 70 / 186 m/s snaps rejected), creep and probe-burst cases, and drive-after-parking
+  adapted so a real drive-away is still detected via AR / IMU / Doppler or the geofence fallback.
+
 ## 0.11.2
 
 * Docs: the README is now short (install, quick start, presets, links); the details moved to pages

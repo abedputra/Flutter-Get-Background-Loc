@@ -80,3 +80,6 @@ build/
 *.csv
 *.kmz
 *.kml
+
+# Private agent handoff — do not commit or publish
+/memory.md

@@ -242,8 +242,15 @@ void main() {
         plain.process(f);
         weighted.process(indoorFix(f));
       }
-      // A 110 m multipath jump in 1 s with 30 m accuracy.
-      final jump = fixAt(25, east: 25 * 1.4 + 110, accuracy: 30);
+      // A 110 m snap in 1 s is rejected by the published implied-speed gate (60 m/s)
+      // even when indoor-moving inflation would have kept the raw-to-raw gate quiet.
+      final snap = fixAt(25, east: 25 * 1.4 + 110, accuracy: 30);
+      expect(plain.isSpeedJump(snap), isTrue);
+      expect(weighted.isSpeedJump(indoorFix(snap)), isTrue);
+
+      // 55 m in 1 s at 5 m accuracy: the raw-to-raw gate fires, indoor inflation
+      // keeps it, and the published 60 m/s gate does not drop it.
+      final jump = fixAt(25, east: 25 * 1.4 + 55, accuracy: 5);
       expect(plain.isSpeedJump(jump), isTrue);
       expect(weighted.isSpeedJump(indoorFix(jump)), isFalse);
 

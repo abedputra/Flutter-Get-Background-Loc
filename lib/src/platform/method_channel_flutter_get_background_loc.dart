@@ -109,11 +109,15 @@ class MethodChannelFlutterGetBackgroundLoc extends FlutterGetBackgroundLocPlatfo
     int intervalMs, {
     double minDistanceMeters = 0,
     String? iosAccuracy,
+    bool? stillProbeBackoffActive,
+    int? stillProbeIntervalMs,
   }) => _call('setLocationPriority', false, {
     'priority': priority,
     'intervalMs': intervalMs,
     'minDistanceMeters': minDistanceMeters,
     'iosAccuracy': iosAccuracy,
+    'stillProbeBackoffActive': ?stillProbeBackoffActive,
+    'stillProbeIntervalMs': ?stillProbeIntervalMs,
   });
   @override
   Future<bool> setActivityType(String activityType) =>

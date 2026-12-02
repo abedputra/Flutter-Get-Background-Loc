@@ -62,6 +62,11 @@
             android:exported="false" />
 
         <receiver
+            android:name="com.abedputra.flutter_get_background_loc.ActivityUpdatesReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
             android:name="com.abedputra.flutter_get_background_loc.NotificationDismissReceiver"
             android:enabled="true"
             android:exported="false" />
@@ -73,6 +78,11 @@
 
         <receiver
             android:name="com.abedputra.flutter_get_background_loc.RestartReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.abedputra.flutter_get_background_loc.StillProbeReceiver"
             android:enabled="true"
             android:exported="false" />
 

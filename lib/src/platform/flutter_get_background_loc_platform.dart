@@ -134,6 +134,8 @@ abstract class FlutterGetBackgroundLocPlatform extends PlatformInterface {
     int intervalMs, {
     double minDistanceMeters = 0,
     String? iosAccuracy,
+    bool? stillProbeBackoffActive,
+    int? stillProbeIntervalMs,
   });
 
   /// iOS: set `CLLocationManager.activityType` (`automotiveNavigation`, `fitness`,

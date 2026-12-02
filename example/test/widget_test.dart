@@ -19,5 +19,7 @@ void main() {
     expect(find.text('Warm up GNSS'), findsOneWidget);
     expect(find.text('Robust indoor score'), findsOneWidget);
     expect(find.text('Low-power silence probe (Android)'), findsOneWidget);
+    expect(find.text('Keep the published point on the pin while still'), findsOneWidget);
+    expect(find.text('Confirm a large odometer hop before adding it'), findsOneWidget);
   });
 }

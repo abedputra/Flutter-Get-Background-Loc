@@ -250,3 +250,31 @@ class ExactAlarmPermissionReceiver : BroadcastReceiver() {
         }
     }
 }
+
+/**
+ * AlarmManager target for the still/balanced silence probe (0.13.4).
+ * Never starts [LocationService] unless tracking should still be running.
+ */
+class StillProbeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = StillProbeEntry.decide(LocationService.isRunning, ConfigStore.wasRunning(context))
+        when (action) {
+            StillProbeEntry.Action.RUN_ON_RUNNING_SERVICE -> {
+                // Already a foreground service: a plain start is enough.
+                runCatching {
+                    context.startService(
+                        Intent(context, LocationService::class.java)
+                            .setAction(LocationService.ACTION_STILL_PROBE),
+                    )
+                }.onFailure { Log.w(TAG, "still probe deliver failed: ${it.message}") }
+            }
+            StillProbeEntry.Action.RESTART_FOREGROUND_AND_PROBE -> {
+                // Process died: LocationService.start uses startForegroundService and
+                // onStartCommand promotes to the foreground before the probe runs.
+                val reason = LocationService.start(context, LocationService.ACTION_STILL_PROBE)
+                if (reason != null) Log.w(TAG, "still probe restart blocked: $reason")
+            }
+            StillProbeEntry.Action.IGNORE -> Unit
+        }
+    }
+}

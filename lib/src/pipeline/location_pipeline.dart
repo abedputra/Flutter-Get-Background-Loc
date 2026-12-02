@@ -408,10 +408,20 @@ class LocationPipeline {
   Future<SendResult?> flushUploads() async => _uploader?.flush();
 
   /// OS activity event from native (`still`, `walking`, ...).
-  void onActivity(String activity, {bool entering = true, int? timestampMs}) {
+  void onActivity(String activity, {bool entering = true, int? timestampMs, int? confidence}) {
     final ts = timestampMs ?? DateTime.now().millisecondsSinceEpoch;
-    motion.onActivity(activity, entering: entering, ts: ts);
+    motion.onActivity(activity, entering: entering, ts: ts, confidence: confidence);
     drive.onActivity(activity, entering: entering, ts: ts);
+  }
+
+  /// Native activity-recognition health (permission, registration, failures).
+  void onActivityStatus({bool? permitted, bool? registered, bool? failed, int? timestampMs}) {
+    motion.onActivityStatus(
+      permitted: permitted,
+      registered: registered,
+      failed: failed,
+      ts: timestampMs,
+    );
   }
 
   /// Returns the new drive-mode value when it changed since the last call.
@@ -445,7 +455,10 @@ class LocationPipeline {
       'indoorState': last?.indoorState?.name,
       'motionState': motion.state(now).name,
       'activity': motion.activity,
+      'activityConfidence': motion.activityConfidence,
       'anchored': engine.isAnchored,
+      'leavingAnchor': engine.leavingAnchor,
+      'odometer': engine.odometer,
       'driveMode': drive.active,
       'preset': _config.preset.name,
       'latitude': lastEmitted?.latitude,

@@ -12,20 +12,24 @@ class MotionUpdate {
   const MotionUpdate({
     required this.state,
     this.activity,
+    this.activityConfidence,
     this.stillForMs = 0,
     this.driveMode = false,
     this.driveReason,
     this.timestamp,
+    this.wakeSource,
   });
 
   /// Builds a MotionUpdate from a map; missing keys keep their defaults.
   factory MotionUpdate.fromMap(Map<dynamic, dynamic> m) => MotionUpdate(
     state: MotionState.parse(m['state']),
     activity: m['activity'] as String?,
+    activityConfidence: (m['activityConfidence'] as num?)?.toInt(),
     stillForMs: (m['stillForMs'] as num?)?.toInt() ?? 0,
     driveMode: m['driveMode'] == true,
     driveReason: m['driveReason'] as String?,
     timestamp: _ms(m['timestamp']),
+    wakeSource: m['wakeSource'] as String?,
   );
 
   /// `unknown` / `moving` / `still` (after the configured stop timeout).
@@ -33,6 +37,9 @@ class MotionUpdate {
 
   /// Last OS activity: `still`, `walking`, `running`, `vehicle`, `bicycle`, ...
   final String? activity;
+
+  /// Activity-recognition confidence (0-100), when the platform reports it.
+  final int? activityConfidence;
 
   /// Milliseconds since the device last moved.
   final int stillForMs;
@@ -47,9 +54,14 @@ class MotionUpdate {
   /// When the update was produced.
   final DateTime? timestamp;
 
+  /// What woke the device out of the stationary lock for the current moving
+  /// period (`imu`, `doppler`, `activity`, `displacement`, `geofence`); null
+  /// while still or before the first wake.
+  final String? wakeSource;
+
   @override
   String toString() =>
-      'MotionUpdate($state, activity=$activity, drive=$driveMode, still ${stillForMs ~/ 1000}s)';
+      'MotionUpdate($state, activity=$activity, confidence=$activityConfidence, drive=$driveMode, still ${stillForMs ~/ 1000}s, wake=$wakeSource)';
 }
 
 /// Periodic status ping from the background isolate (default every 60 s).

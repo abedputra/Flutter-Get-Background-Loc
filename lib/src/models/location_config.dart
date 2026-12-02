@@ -61,6 +61,59 @@ class FilterConfig {
     this.resetAfterGapMs = 60000,
     this.rejectMock = false,
     this.driveElasticity = true,
+    this.maxImpliedSpeedMps = 60.0,
+    this.odometerAccuracyThresholdMeters = 20.0,
+    this.impliedSpeedFromPublishedEnabled = true,
+    this.lockReleaseGateEnabled = true,
+    this.pinPublishedWhileLocked = true,
+    this.pinDistanceReleaseEnabled = true,
+    this.pinDistanceReleaseMeters = 25.0,
+    this.pinDistanceReleaseAccuracyFactor = 2.0,
+    this.pinDistanceReleaseMinFixes = 3,
+    this.pinMaxHoldMs = 20000,
+    this.pinImuReleaseEnabled = true,
+    this.pinImuReleaseMinFixes = 3,
+    this.imuOnlyWakeSecondSourceEnabled = true,
+    this.imuOnlyWakeMinStillMs = 180000,
+    this.imuOnlyWakeConfirmMs = 10000,
+    this.lockReleaseMinDistanceMeters = 15.0,
+    this.lockReleaseAccuracyFactor = 1.0,
+    this.lockReleaseMinFixes = 3,
+    this.odometerSkipLockReleaseHop = true,
+    this.initialFixEnabled = true,
+    this.initialFixMaxAccuracyMeters = 100.0,
+    this.initialFixTimeoutMs = 30000,
+    this.initialFixRefineAccuracyMeters = 30.0,
+    this.initialFixOnlyAtSessionStart = true,
+    this.wakeReleaseGateOnAnyWake = true,
+    this.odometerRequireMotionEvidence = true,
+    this.odometerMotionEvidenceWindowMs = 15000,
+    this.odometerMinNetDisplacementMeters = 8.0,
+    this.odometerNetWindowMs = 30000,
+    this.odometerSkipReinitHop = true,
+    this.odometerDopplerConsistency = true,
+    this.odometerHoldWhenDopplerStill = true,
+    this.odometerVehicleNeedsSpeedOrImu = true,
+    this.odometerPreserveAcrossGap = true,
+    this.lockReleaseSkipHopOnlyFromStill = true,
+    this.odometerSkipHopMaxMeters = 40.0,
+    this.odometerSkipHopMaxPinAgeMs = 30000,
+    this.odometerConfirmLargeHop = true,
+    this.odometerLargeHopConfirmFixes = 2,
+    this.lockReleaseFromPreviousRaw = true,
+    this.lockReleaseMaxAccuracyMeters = 25.0,
+    this.lockReleasePrevRawMaxAgeMs = 5000,
+    this.lockReleaseVehicleFastWake = true,
+    this.lockReleaseFastSpeedMps = 3.0,
+    this.lockReleaseFastMinFixes = 2,
+    this.lockReleaseFastSpeedAccFactor = 2.0,
+    this.lockReleaseFastMaxGapMs = 3000,
+    this.lockReleaseFarDopplerMeters = 40.0,
+    this.imuOnlyWakeConfirmOnUsableDoppler = true,
+    this.spikeAgreeFixes = 3,
+    this.spikeAgreeRatio = 1.5,
+    this.spikeAgreeMaxAccuracyMeters = 25.0,
+    this.spikeMaxConsecutiveRejects = 8,
   });
 
   /// Master switch of the Dart filter. false passes raw fixes through unchanged.
@@ -148,6 +201,299 @@ class FilterConfig {
   /// highways without thinning slow city driving. false = every fix.
   final bool driveElasticity;
 
+  /// Implied-speed gate against the last *published or held* point (including after an
+  /// EKF re-init). A new raw fix whose implied speed from that point exceeds this (m/s)
+  /// is rejected. Unlike [maxSpeedKmh] (raw-to-raw, with an accuracy margin), this gate
+  /// uses no accuracy margin, so a 65 m snap in under a second is dropped. `0` disables it.
+  final double maxImpliedSpeedMps;
+
+  /// Odometer / false-distance: distance is only added when the current published fix
+  /// has a horizontal accuracy at or below this (m). `0` disables the accuracy filter
+  /// (every accepted step is counted).
+  final double odometerAccuracyThresholdMeters;
+
+  /// Apply [maxImpliedSpeedMps] against the last published / held point. false keeps only
+  /// the raw-to-raw [maxSpeedKmh] gate.
+  final bool impliedSpeedFromPublishedEnabled;
+
+  /// After a corroborated wake leaves still, keep publishing the pin until a
+  /// release condition is met (a fix near the pin, [lockReleaseMinFixes]
+  /// consistent walking-or-faster fixes, or Doppler at walking pace). Stops a
+  /// single indoor GNSS snap being published when the phone is merely picked up.
+  final bool lockReleaseGateEnabled;
+
+  /// When true, the published latitude/longitude stay on the lock pin until the
+  /// release gate passes by a consistent trail or the vehicle fast path. A
+  /// single fix that is merely within [lockReleaseMinDistanceMeters] of the pin
+  /// does not move the published point (GNSS jitter after a false wake no
+  /// longer walks the still-segment path while the odometer stays at 0).
+  /// Default `true`. A near-pin fix does not itself move the published point.
+  ///
+  /// While this is true, any of the following also releases the pin (even
+  /// without Doppler or activity-recognition agreement):
+  /// [pinDistanceReleaseEnabled], [pinMaxHoldMs], [pinImuReleaseEnabled].
+  final bool pinPublishedWhileLocked;
+
+  /// When [pinPublishedWhileLocked] is true, [pinDistanceReleaseMinFixes]
+  /// consecutive fixes farther than
+  /// `max(pinDistanceReleaseMeters, accuracy * pinDistanceReleaseAccuracyFactor)`
+  /// from the pin release immediately. false turns this path off.
+  final bool pinDistanceReleaseEnabled;
+
+  /// Distance (m) used with [pinDistanceReleaseAccuracyFactor] to decide that a
+  /// fix has left the pin. Default 25 m.
+  final double pinDistanceReleaseMeters;
+
+  /// Accuracy scale for the distance-release radius. Default 2.0, so a 20 m
+  /// accuracy sample must be more than 40 m from the pin.
+  final double pinDistanceReleaseAccuracyFactor;
+
+  /// Consecutive far fixes needed for a distance release. `0` disables this path.
+  final int pinDistanceReleaseMinFixes;
+
+  /// If raw fixes stay continuously outside the distance-release radius for
+  /// this long (ms), release even when the consecutive-fix count is not met.
+  /// Default 20 s. `0` disables this path.
+  final int pinMaxHoldMs;
+
+  /// When [pinPublishedWhileLocked] is true, sustained IMU motion plus fixes
+  /// displaced from the pin (beyond the lock-release near radius) is enough
+  /// to release. false turns this path off.
+  final bool pinImuReleaseEnabled;
+
+  /// Consecutive displaced fixes with IMU RMS at or above
+  /// [MotionConfig.imuMotionRms] needed for an IMU release. `0` disables this path.
+  final int pinImuReleaseMinFixes;
+
+  /// After an IMU-only wake that follows a still of at least
+  /// [imuOnlyWakeMinStillMs], do not publish a jump larger than the lock-release
+  /// near radius until activity recognition or Doppler confirms within
+  /// [imuOnlyWakeConfirmMs]. false keeps the 0.13.3 behaviour (an IMU trail
+  /// alone can publish the jump).
+  final bool imuOnlyWakeSecondSourceEnabled;
+
+  /// Minimum still duration (ms) before an IMU-only wake is held for a second
+  /// source. `0` applies the rule to every IMU-only wake out of the lock.
+  final int imuOnlyWakeMinStillMs;
+
+  /// How long (ms) to wait for activity recognition or Doppler after an IMU-only
+  /// wake. If the window elapses with no second source, a jump larger than the
+  /// near radius stays pinned. `0` disables the wait (equivalent to turning
+  /// [imuOnlyWakeSecondSourceEnabled] off).
+  final int imuOnlyWakeConfirmMs;
+
+  /// Minimum distance (m) from the pin that counts as "near" for a lock-release.
+  /// The effective radius is `max(this, accuracy * lockReleaseAccuracyFactor)`.
+  final double lockReleaseMinDistanceMeters;
+
+  /// Accuracy scale used with [lockReleaseMinDistanceMeters].
+  final double lockReleaseAccuracyFactor;
+
+  /// Consecutive consistent good fixes, at walking pace or faster and no faster
+  /// than [maxImpliedSpeedMps], needed to leave the pin when the new point is
+  /// not already near it.
+  final int lockReleaseMinFixes;
+
+  /// Do not add the hop from the pinned point to the first released fix to the
+  /// odometer (that hop is often residual indoor GNSS, not real travel).
+  final bool odometerSkipLockReleaseHop;
+
+  /// Publish a provisional first location at Start when the only available fix
+  /// is too coarse for the normal quality gate (for example indoor hAcc 40–70 m).
+  /// The fix is flagged [FilterDecision.initialCoarse] and is not added to the
+  /// odometer. false keeps the previous behaviour (wait for a strict / indoor-coarse fix).
+  final bool initialFixEnabled;
+
+  /// Maximum horizontal accuracy (m) accepted for a provisional initial fix.
+  final double initialFixMaxAccuracyMeters;
+
+  /// How long after the first processed fix a coarse sample may still be used
+  /// as the provisional initial location (ms).
+  final int initialFixTimeoutMs;
+
+  /// A later fix at or below this accuracy (m) replaces the provisional pin.
+  /// That refine hop is not added to the odometer and does not count as motion.
+  /// Real AR / IMU / Doppler wakes still leave the lock through the release gate.
+  final double initialFixRefineAccuracyMeters;
+
+  /// When true, a provisional [FilterDecision.initialCoarse] pin is only published
+  /// at the start of a tracking session. A GNSS-gap `reset(keepOdometer: true)`
+  /// must not publish a mid-trip coarse pin (a field run jumped 77 m after a 131 s
+  /// gap). An explicit `reset()` starts a new session and may publish one again.
+  /// false restores the 0.13.3 behaviour.
+  final bool initialFixOnlyAtSessionStart;
+
+  /// Arm the lock-release gate (and, with [odometerSkipLockReleaseHop], skip the
+  /// odometer hop) on the first fix after ANY still-to-moving wake (IMU, Doppler,
+  /// activity, displacement or geofence), even when that fix is rejected early by
+  /// the stationary anchor. false keeps the 0.13.0 behaviour, where the gate was
+  /// armed only when the woken fix reached the pin-release code path.
+  final bool wakeReleaseGateOnAnyWake;
+
+  /// Only add distance to the odometer while the motion state is `moving` and
+  /// there is motion evidence (IMU, Doppler, activity, displacement or geofence)
+  /// within [odometerMotionEvidenceWindowMs]. When the motion tracker has no
+  /// inputs yet (state `unknown`) the odometer is not blocked.
+  final bool odometerRequireMotionEvidence;
+
+  /// Window (ms) of the motion evidence required by [odometerRequireMotionEvidence].
+  final int odometerMotionEvidenceWindowMs;
+
+  /// The odometer only commits distance once the published position has moved
+  /// at least this far (m, straight line) from the last committed point. Jitter
+  /// that oscillates around one spot is never counted. 0 disables the check
+  /// (every accepted step is added, as in 0.13.0). The odometer therefore lags
+  /// real travel by up to this distance.
+  final double odometerMinNetDisplacementMeters;
+
+  /// When the net displacement of [odometerMinNetDisplacementMeters] is reached
+  /// within this window (ms), the full path since the last committed point is
+  /// added; after a longer time only the straight-line net distance is added and
+  /// the stale path is dropped.
+  final int odometerNetWindowMs;
+
+  /// Do not add the hop of a filter re-initialisation (cluster reinit after
+  /// [maxConsecutiveRejections] agreeing rejected fixes, or the speed-jump
+  /// re-anchor) to the odometer. The trail reinit (a consistent moving trail)
+  /// is still counted.
+  final bool odometerSkipReinitHop;
+
+  /// Cap each odometer step at `(speed + speedAccuracy) * dt + accuracy` of the
+  /// raw fix when the platform reports a usable Doppler speed (accuracy at or
+  /// below [MotionConfig.gnssSpeedMaxAccuracyMps], or no speed accuracy). A
+  /// position hop that Doppler says did not happen is not counted. A min-net
+  /// commit is capped by the same limit so net displacement cannot bypass it.
+  final bool odometerDopplerConsistency;
+
+  /// When a usable Doppler speed is below [MotionConfig.gnssStillSpeedMps], do
+  /// not add distance to the odometer. Stops GNSS wander (and 80 m snaps) being
+  /// credited while the phone is parked and the motion state is still `moving`
+  /// because activity recognition says `vehicle`. Pedestrian / bicycle
+  /// activities are exempt: walking Doppler is often near zero. false keeps
+  /// the previous behaviour.
+  final bool odometerHoldWhenDopplerStill;
+
+  /// When [odometerRequireMotionEvidence] is true, a vehicle activity alone is
+  /// not enough to credit the odometer: IMU must be in motion or Doppler must
+  /// say moving. Walking / running / on-foot always count. false keeps the
+  /// previous behaviour (any moving activity is evidence).
+  final bool odometerVehicleNeedsSpeedOrImu;
+
+  /// Keep the cumulative odometer across a filter `reset()` caused by a GNSS gap
+  /// ([resetAfterGapMs]) or a mid-run `configure()`. The distance travelled during
+  /// the gap itself is not guessed (the first fix after the gap is a skip-hop), so
+  /// the odometer can be slightly lower than reality but never over-counts.
+  /// An explicit user reset still zeroes it. false restores the 0.13.1 behaviour
+  /// where a gap zeroed the odometer.
+  final bool odometerPreserveAcrossGap;
+
+  /// Skip the odometer hop only when the wake really leaves a still lock. A wake
+  /// while the phone is already driving (an IMU bump over a speed bump) must not
+  /// discard the distance driven since the last fix: a field run lost 252 m of
+  /// 5.8 km that way. false restores the 0.13.2 behaviour (any wake skips).
+  final bool lockReleaseSkipHopOnlyFromStill;
+
+  /// Largest hop (m) the release / wake skip-hop may discard. A small hop is a
+  /// residual indoor snap (the reason the skip exists); a larger one is real travel
+  /// that started before the release gate let go, so it is credited. A field drive
+  /// lost 123.7 m and 96.3 m that way. 0 = the skip is never capped (always skip).
+  final double odometerSkipHopMaxMeters;
+
+  /// A hop larger than [odometerSkipHopMaxMeters] is credited only when there is
+  /// recent motion evidence (IMU, activity, Doppler) or the last published pin is
+  /// no older than this (ms). That stops a 50–100 m indoor GNSS snap after a long
+  /// park from being counted, while a mid-drive hop (young pin) or a real departure
+  /// with IMU / activity is still counted. 0 = only motion evidence may credit the
+  /// hop. A negative value restores the 0.13.3 behaviour (any hop above the cap
+  /// is credited).
+  final int odometerSkipHopMaxPinAgeMs;
+
+  /// A hop larger than [odometerSkipHopMaxMeters] that passes the pin-age /
+  /// motion-evidence check (typically the first fix after a GNSS gap while
+  /// driving) is held back and added only after the next
+  /// [odometerLargeHopConfirmFixes] accepted fixes stay away from the point
+  /// before the hop (farther than `max(odometerSkipHopMaxMeters, hop / 2)`).
+  /// If a later fix comes back near that point, the hop was a bad fix and is
+  /// dropped. A real drive during the gap is still credited, about one to two
+  /// seconds later. false keeps the previous behaviour (credited at once).
+  final bool odometerConfirmLargeHop;
+
+  /// Accepted fixes needed to confirm a held large hop ([odometerConfirmLargeHop]).
+  final int odometerLargeHopConfirmFixes;
+
+  /// Measure the lock-release trail from the **previous raw fix** instead of the
+  /// pinned point. Without this, the first post-park sample is compared against a
+  /// pin tens of seconds old, so the implied speed looks too small and the gate
+  /// holds real driving. Guarded by [lockReleaseMaxAccuracyMeters] and
+  /// [lockReleasePrevRawMaxAgeMs]; the trail still needs several consistent fixes.
+  final bool lockReleaseFromPreviousRaw;
+
+  /// Largest accuracy (m) accepted for the previous raw fix used by the release
+  /// trail **and** for a fix released by the vehicle fast path. A coarse fix must
+  /// not open the gate on its own.
+  final double lockReleaseMaxAccuracyMeters;
+
+  /// A previous raw fix older than this (ms) is not used to measure a release
+  /// step; the current fix becomes the trail seed instead (it is not dropped).
+  final int lockReleasePrevRawMaxAgeMs;
+
+  /// Release the stationary lock on the fast vehicle path: Doppler speed at or
+  /// above [lockReleaseFastSpeedMps] and consistent with its accuracy
+  /// (`speed >= lockReleaseFastSpeedAccFactor * speedAccuracy`), for
+  /// [lockReleaseFastMinFixes] consecutive fixes. A soft veto applies while the OS
+  /// still reports `still` and the IMU is quiet, but only when Doppler is weak
+  /// (see the engine) so a real departure is not delayed.
+  final bool lockReleaseVehicleFastWake;
+
+  /// Doppler speed (m/s) that counts as vehicle speed on the fast release path.
+  final double lockReleaseFastSpeedMps;
+
+  /// Consecutive fast-path fixes needed when the platform reports a speed
+  /// accuracy. When `speedAccuracy` is missing (or reported as 0), this is always
+  /// required (no faster activity shortcut).
+  final int lockReleaseFastMinFixes;
+
+  /// Doppler is accepted when `speed >= factor * speedAccuracy` (≈ factor sigma).
+  /// 2.0 accepts speedAccuracy up to half the speed, which covers the common
+  /// 1.0–1.5 m/s speed accuracy on Android.
+  final double lockReleaseFastSpeedAccFactor;
+
+  /// Reset the fast-path streak when more than this many ms pass between two
+  /// qualifying fixes, so a stale streak cannot release a later still.
+  final int lockReleaseFastMaxGapMs;
+
+  /// One usable Doppler sample at or above [lockReleaseFastSpeedMps] releases
+  /// the pin / lock-release gate (and wakes a still lock) when the fix is at
+  /// least this far (m) from the published pin. 0 disables the path. The
+  /// default (40 m) is above typical indoor still-probe wander (~27 m on the
+  /// 29 Nov treadmill run), so a 2 m/s Doppler transient at 20 m does not
+  /// fire. This is how a departure after a long GNSS gap can publish on the
+  /// first good fix.
+  final double lockReleaseFarDopplerMeters;
+
+  /// A single usable Doppler sample at or above [MotionConfig.gnssMovingSpeedMps]
+  /// confirms the IMU-only second-source wait (no need for the 3-fix
+  /// [MotionConfig.gnssSpeedMinFixes] streak). false keeps the 0.13.4
+  /// early-review behaviour.
+  final bool imuOnlyWakeConfirmOnUsableDoppler;
+
+  /// Accept a run of spike-rejected fixes once this many consecutive fixes agree
+  /// in accuracy (and position). 0 disables the escape hatch (0.13.1 behaviour).
+  final int spikeAgreeFixes;
+
+  /// Max/min accuracy ratio within the spike buffer for the fixes to count as
+  /// agreeing (a smooth accuracy rise rather than a lone spike).
+  final double spikeAgreeRatio;
+
+  /// Absolute accuracy (m) an agreeing spike-buffer fix must still satisfy. Stops
+  /// a stable indoor 50 m cluster from being accepted just because it agrees.
+  final double spikeAgreeMaxAccuracyMeters;
+
+  /// After this many consecutive spike rejections, accept the next fix that is
+  /// within [spikeAgreeMaxAccuracyMeters] (handles a steadily rising accuracy that
+  /// never agrees within [spikeAgreeRatio]). 0 disables it.
+  final int spikeMaxConsecutiveRejects;
+
   /// Serializes this FilterConfig to a JSON-friendly map (the format sent to the native side and stored).
   Map<String, dynamic> toMap() => {
     'enabled': enabled,
@@ -175,6 +521,59 @@ class FilterConfig {
     'resetAfterGapMs': resetAfterGapMs,
     'rejectMock': rejectMock,
     'driveElasticity': driveElasticity,
+    'maxImpliedSpeedMps': maxImpliedSpeedMps,
+    'odometerAccuracyThresholdMeters': odometerAccuracyThresholdMeters,
+    'impliedSpeedFromPublishedEnabled': impliedSpeedFromPublishedEnabled,
+    'lockReleaseGateEnabled': lockReleaseGateEnabled,
+    'pinPublishedWhileLocked': pinPublishedWhileLocked,
+    'pinDistanceReleaseEnabled': pinDistanceReleaseEnabled,
+    'pinDistanceReleaseMeters': pinDistanceReleaseMeters,
+    'pinDistanceReleaseAccuracyFactor': pinDistanceReleaseAccuracyFactor,
+    'pinDistanceReleaseMinFixes': pinDistanceReleaseMinFixes,
+    'pinMaxHoldMs': pinMaxHoldMs,
+    'pinImuReleaseEnabled': pinImuReleaseEnabled,
+    'pinImuReleaseMinFixes': pinImuReleaseMinFixes,
+    'imuOnlyWakeSecondSourceEnabled': imuOnlyWakeSecondSourceEnabled,
+    'imuOnlyWakeMinStillMs': imuOnlyWakeMinStillMs,
+    'imuOnlyWakeConfirmMs': imuOnlyWakeConfirmMs,
+    'lockReleaseMinDistanceMeters': lockReleaseMinDistanceMeters,
+    'lockReleaseAccuracyFactor': lockReleaseAccuracyFactor,
+    'lockReleaseMinFixes': lockReleaseMinFixes,
+    'odometerSkipLockReleaseHop': odometerSkipLockReleaseHop,
+    'initialFixEnabled': initialFixEnabled,
+    'initialFixMaxAccuracyMeters': initialFixMaxAccuracyMeters,
+    'initialFixTimeoutMs': initialFixTimeoutMs,
+    'initialFixRefineAccuracyMeters': initialFixRefineAccuracyMeters,
+    'initialFixOnlyAtSessionStart': initialFixOnlyAtSessionStart,
+    'wakeReleaseGateOnAnyWake': wakeReleaseGateOnAnyWake,
+    'odometerRequireMotionEvidence': odometerRequireMotionEvidence,
+    'odometerMotionEvidenceWindowMs': odometerMotionEvidenceWindowMs,
+    'odometerMinNetDisplacementMeters': odometerMinNetDisplacementMeters,
+    'odometerNetWindowMs': odometerNetWindowMs,
+    'odometerSkipReinitHop': odometerSkipReinitHop,
+    'odometerDopplerConsistency': odometerDopplerConsistency,
+    'odometerHoldWhenDopplerStill': odometerHoldWhenDopplerStill,
+    'odometerVehicleNeedsSpeedOrImu': odometerVehicleNeedsSpeedOrImu,
+    'odometerPreserveAcrossGap': odometerPreserveAcrossGap,
+    'lockReleaseSkipHopOnlyFromStill': lockReleaseSkipHopOnlyFromStill,
+    'odometerSkipHopMaxMeters': odometerSkipHopMaxMeters,
+    'odometerSkipHopMaxPinAgeMs': odometerSkipHopMaxPinAgeMs,
+    'odometerConfirmLargeHop': odometerConfirmLargeHop,
+    'odometerLargeHopConfirmFixes': odometerLargeHopConfirmFixes,
+    'lockReleaseFromPreviousRaw': lockReleaseFromPreviousRaw,
+    'lockReleaseMaxAccuracyMeters': lockReleaseMaxAccuracyMeters,
+    'lockReleasePrevRawMaxAgeMs': lockReleasePrevRawMaxAgeMs,
+    'lockReleaseVehicleFastWake': lockReleaseVehicleFastWake,
+    'lockReleaseFastSpeedMps': lockReleaseFastSpeedMps,
+    'lockReleaseFastMinFixes': lockReleaseFastMinFixes,
+    'lockReleaseFastSpeedAccFactor': lockReleaseFastSpeedAccFactor,
+    'lockReleaseFastMaxGapMs': lockReleaseFastMaxGapMs,
+    'lockReleaseFarDopplerMeters': lockReleaseFarDopplerMeters,
+    'imuOnlyWakeConfirmOnUsableDoppler': imuOnlyWakeConfirmOnUsableDoppler,
+    'spikeAgreeFixes': spikeAgreeFixes,
+    'spikeAgreeRatio': spikeAgreeRatio,
+    'spikeAgreeMaxAccuracyMeters': spikeAgreeMaxAccuracyMeters,
+    'spikeMaxConsecutiveRejects': spikeMaxConsecutiveRejects,
   };
 
   /// Builds a FilterConfig from a map; missing keys keep their defaults.
@@ -210,6 +609,101 @@ class FilterConfig {
       resetAfterGapMs: ii('resetAfterGapMs', d.resetAfterGapMs),
       rejectMock: m['rejectMock'] as bool? ?? d.rejectMock,
       driveElasticity: m['driveElasticity'] as bool? ?? d.driveElasticity,
+      maxImpliedSpeedMps: dd('maxImpliedSpeedMps', d.maxImpliedSpeedMps),
+      odometerAccuracyThresholdMeters: dd(
+        'odometerAccuracyThresholdMeters',
+        d.odometerAccuracyThresholdMeters,
+      ),
+      impliedSpeedFromPublishedEnabled:
+          m['impliedSpeedFromPublishedEnabled'] as bool? ?? d.impliedSpeedFromPublishedEnabled,
+      lockReleaseGateEnabled: m['lockReleaseGateEnabled'] as bool? ?? d.lockReleaseGateEnabled,
+      pinPublishedWhileLocked: m['pinPublishedWhileLocked'] as bool? ?? d.pinPublishedWhileLocked,
+      pinDistanceReleaseEnabled:
+          m['pinDistanceReleaseEnabled'] as bool? ?? d.pinDistanceReleaseEnabled,
+      pinDistanceReleaseMeters: dd('pinDistanceReleaseMeters', d.pinDistanceReleaseMeters),
+      pinDistanceReleaseAccuracyFactor: dd(
+        'pinDistanceReleaseAccuracyFactor',
+        d.pinDistanceReleaseAccuracyFactor,
+      ),
+      pinDistanceReleaseMinFixes: ii('pinDistanceReleaseMinFixes', d.pinDistanceReleaseMinFixes),
+      pinMaxHoldMs: ii('pinMaxHoldMs', d.pinMaxHoldMs),
+      pinImuReleaseEnabled: m['pinImuReleaseEnabled'] as bool? ?? d.pinImuReleaseEnabled,
+      pinImuReleaseMinFixes: ii('pinImuReleaseMinFixes', d.pinImuReleaseMinFixes),
+      imuOnlyWakeSecondSourceEnabled:
+          m['imuOnlyWakeSecondSourceEnabled'] as bool? ?? d.imuOnlyWakeSecondSourceEnabled,
+      imuOnlyWakeMinStillMs: _ii(m, 'imuOnlyWakeMinStillMs', d.imuOnlyWakeMinStillMs),
+      imuOnlyWakeConfirmMs: _ii(m, 'imuOnlyWakeConfirmMs', d.imuOnlyWakeConfirmMs),
+      lockReleaseMinDistanceMeters: dd(
+        'lockReleaseMinDistanceMeters',
+        d.lockReleaseMinDistanceMeters,
+      ),
+      lockReleaseAccuracyFactor: dd('lockReleaseAccuracyFactor', d.lockReleaseAccuracyFactor),
+      lockReleaseMinFixes: ii('lockReleaseMinFixes', d.lockReleaseMinFixes),
+      odometerSkipLockReleaseHop:
+          m['odometerSkipLockReleaseHop'] as bool? ?? d.odometerSkipLockReleaseHop,
+      initialFixEnabled: m['initialFixEnabled'] as bool? ?? d.initialFixEnabled,
+      initialFixMaxAccuracyMeters: dd('initialFixMaxAccuracyMeters', d.initialFixMaxAccuracyMeters),
+      initialFixTimeoutMs: ii('initialFixTimeoutMs', d.initialFixTimeoutMs),
+      initialFixRefineAccuracyMeters: dd(
+        'initialFixRefineAccuracyMeters',
+        d.initialFixRefineAccuracyMeters,
+      ),
+      initialFixOnlyAtSessionStart:
+          m['initialFixOnlyAtSessionStart'] as bool? ?? d.initialFixOnlyAtSessionStart,
+      wakeReleaseGateOnAnyWake:
+          m['wakeReleaseGateOnAnyWake'] as bool? ?? d.wakeReleaseGateOnAnyWake,
+      odometerRequireMotionEvidence:
+          m['odometerRequireMotionEvidence'] as bool? ?? d.odometerRequireMotionEvidence,
+      odometerMotionEvidenceWindowMs: ii(
+        'odometerMotionEvidenceWindowMs',
+        d.odometerMotionEvidenceWindowMs,
+      ),
+      odometerMinNetDisplacementMeters: dd(
+        'odometerMinNetDisplacementMeters',
+        d.odometerMinNetDisplacementMeters,
+      ),
+      odometerNetWindowMs: ii('odometerNetWindowMs', d.odometerNetWindowMs),
+      odometerSkipReinitHop: m['odometerSkipReinitHop'] as bool? ?? d.odometerSkipReinitHop,
+      odometerDopplerConsistency:
+          m['odometerDopplerConsistency'] as bool? ?? d.odometerDopplerConsistency,
+      odometerHoldWhenDopplerStill:
+          m['odometerHoldWhenDopplerStill'] as bool? ?? d.odometerHoldWhenDopplerStill,
+      odometerVehicleNeedsSpeedOrImu:
+          m['odometerVehicleNeedsSpeedOrImu'] as bool? ?? d.odometerVehicleNeedsSpeedOrImu,
+      odometerPreserveAcrossGap:
+          m['odometerPreserveAcrossGap'] as bool? ?? d.odometerPreserveAcrossGap,
+      lockReleaseSkipHopOnlyFromStill:
+          m['lockReleaseSkipHopOnlyFromStill'] as bool? ?? d.lockReleaseSkipHopOnlyFromStill,
+      odometerSkipHopMaxMeters: dd('odometerSkipHopMaxMeters', d.odometerSkipHopMaxMeters),
+      odometerSkipHopMaxPinAgeMs: ii('odometerSkipHopMaxPinAgeMs', d.odometerSkipHopMaxPinAgeMs),
+      odometerConfirmLargeHop: m['odometerConfirmLargeHop'] as bool? ?? d.odometerConfirmLargeHop,
+      odometerLargeHopConfirmFixes: ii(
+        'odometerLargeHopConfirmFixes',
+        d.odometerLargeHopConfirmFixes,
+      ),
+      lockReleaseFromPreviousRaw:
+          m['lockReleaseFromPreviousRaw'] as bool? ?? d.lockReleaseFromPreviousRaw,
+      lockReleaseMaxAccuracyMeters: dd(
+        'lockReleaseMaxAccuracyMeters',
+        d.lockReleaseMaxAccuracyMeters,
+      ),
+      lockReleasePrevRawMaxAgeMs: ii('lockReleasePrevRawMaxAgeMs', d.lockReleasePrevRawMaxAgeMs),
+      lockReleaseVehicleFastWake:
+          m['lockReleaseVehicleFastWake'] as bool? ?? d.lockReleaseVehicleFastWake,
+      lockReleaseFastSpeedMps: dd('lockReleaseFastSpeedMps', d.lockReleaseFastSpeedMps),
+      lockReleaseFastMinFixes: ii('lockReleaseFastMinFixes', d.lockReleaseFastMinFixes),
+      lockReleaseFastSpeedAccFactor: dd(
+        'lockReleaseFastSpeedAccFactor',
+        d.lockReleaseFastSpeedAccFactor,
+      ),
+      lockReleaseFastMaxGapMs: ii('lockReleaseFastMaxGapMs', d.lockReleaseFastMaxGapMs),
+      lockReleaseFarDopplerMeters: dd('lockReleaseFarDopplerMeters', d.lockReleaseFarDopplerMeters),
+      imuOnlyWakeConfirmOnUsableDoppler:
+          m['imuOnlyWakeConfirmOnUsableDoppler'] as bool? ?? d.imuOnlyWakeConfirmOnUsableDoppler,
+      spikeAgreeFixes: ii('spikeAgreeFixes', d.spikeAgreeFixes),
+      spikeAgreeRatio: dd('spikeAgreeRatio', d.spikeAgreeRatio),
+      spikeAgreeMaxAccuracyMeters: dd('spikeAgreeMaxAccuracyMeters', d.spikeAgreeMaxAccuracyMeters),
+      spikeMaxConsecutiveRejects: ii('spikeMaxConsecutiveRejects', d.spikeMaxConsecutiveRejects),
     );
   }
 }
@@ -337,6 +831,9 @@ class IndoorConfig {
     this.anchorTrailMinStepMeters = 2.0,
     this.anchorTrailFarStepMeters = 50.0,
     this.anchorTrailMaxAccuracyMeters = 20.0,
+    this.anchorTrailScaleMinStep = true,
+    this.anchorTrailMinStepAccuracyFactor = 0.5,
+    this.leavingAnchorMinFixes = 3,
     this.fastAnchorEnabled = true,
     this.fastAnchorAfterStillMs = 10000,
     this.fastAnchorMinFixes = 5,
@@ -474,6 +971,19 @@ class IndoorConfig {
   /// Trail fixes must have a horizontal accuracy at or below this (m).
   final double anchorTrailMaxAccuracyMeters;
 
+  /// When true, the minimum outward trail step is
+  /// `max(anchorTrailMinStepMeters, accuracy * anchorTrailMinStepAccuracyFactor)`
+  /// so a 2 m creep with a 6 m accuracy cannot build a trail.
+  final bool anchorTrailScaleMinStep;
+
+  /// Accuracy factor used when [anchorTrailScaleMinStep] is true.
+  final double anchorTrailMinStepAccuracyFactor;
+
+  /// [LocationFilterEngine.leavingAnchor] becomes true only after this many
+  /// consecutive fixes outside the exit radius (or this many trail samples).
+  /// A single far probe fix no longer raises accuracy by itself.
+  final int leavingAnchorMinFixes;
+
   /// Fast anchor (0.8.0): anchor after [fastAnchorAfterStillMs] (instead of
   /// [anchorAfterStillMs]) when the IMU window, the OS activity (`still`, see
   /// [fastAnchorRequireActivity]) and GNSS Doppler speed (< [MotionConfig.gnssStillSpeedMps]
@@ -569,6 +1079,9 @@ class IndoorConfig {
     'anchorTrailMinStepMeters': anchorTrailMinStepMeters,
     'anchorTrailFarStepMeters': anchorTrailFarStepMeters,
     'anchorTrailMaxAccuracyMeters': anchorTrailMaxAccuracyMeters,
+    'anchorTrailScaleMinStep': anchorTrailScaleMinStep,
+    'anchorTrailMinStepAccuracyFactor': anchorTrailMinStepAccuracyFactor,
+    'leavingAnchorMinFixes': leavingAnchorMinFixes,
     'fastAnchorEnabled': fastAnchorEnabled,
     'fastAnchorAfterStillMs': fastAnchorAfterStillMs,
     'fastAnchorMinFixes': fastAnchorMinFixes,
@@ -633,6 +1146,13 @@ class IndoorConfig {
         'anchorTrailMaxAccuracyMeters',
         d.anchorTrailMaxAccuracyMeters,
       ),
+      anchorTrailScaleMinStep: _bb(m, 'anchorTrailScaleMinStep', d.anchorTrailScaleMinStep),
+      anchorTrailMinStepAccuracyFactor: _dd(
+        m,
+        'anchorTrailMinStepAccuracyFactor',
+        d.anchorTrailMinStepAccuracyFactor,
+      ),
+      leavingAnchorMinFixes: _ii(m, 'leavingAnchorMinFixes', d.leavingAnchorMinFixes),
       fastAnchorEnabled: _bb(m, 'fastAnchorEnabled', d.fastAnchorEnabled),
       fastAnchorAfterStillMs: _ii(m, 'fastAnchorAfterStillMs', d.fastAnchorAfterStillMs),
       fastAnchorMinFixes: _ii(m, 'fastAnchorMinFixes', d.fastAnchorMinFixes),
@@ -882,11 +1402,12 @@ class MotionConfig {
     this.stillProbeIntervalMs = 120000,
     this.stillProbeDurationMs = 20000,
     this.stillIosAccuracy = 'hundredMeters',
-    this.activityWatchdogMs = 600000,
+    this.activityWatchdogMs = 180000,
     this.gnssSpeedEnabled = true,
     this.gnssStillSpeedMps = 0.5,
     this.gnssMovingSpeedMps = 1.0,
-    this.gnssSpeedMaxAccuracyMps = 1.0,
+    this.gnssSpeedMaxAccuracyMps = 1.5,
+    this.gnssSpeedMinRatio = 3.0,
     this.gnssSpeedMinFixes = 3,
     this.imuMotionMinFixes = 2,
     this.imuStrongMotionRms = 2.0,
@@ -896,6 +1417,35 @@ class MotionConfig {
     this.imuJitterMinFixes = 5,
     this.balancedWhenAnchored = true,
     this.fullTrackingWhileStill = false,
+    this.stationaryLockEnabled = true,
+    this.motionTriggerDelayMs = 3000,
+    this.activityRecognitionIntervalMs = 10000,
+    this.activityStartupGraceMs = 60000,
+    this.stationaryRadiusMeters = 150.0,
+    this.stationaryGeofenceFallbackEnabled = true,
+    this.stationaryRadiusMinFixes = 2,
+    this.stationaryWakeOnActivity = true,
+    this.stationaryWakeOnImu = true,
+    this.stationaryWakeOnDoppler = true,
+    this.startupStillEnabled = true,
+    this.startupStillMinConfidence = 80,
+    this.startupStillMinImuWindows = 2,
+    this.startupStillConfirmMs = 3000,
+    this.startupHoldEnabled = true,
+    this.startupHoldTimeoutMs = 15000,
+    this.activityWatchdogBackoffEnabled = true,
+    this.activityWatchdogMaxMs = 900000,
+    this.activitySilenceDoesNotArmGeofence = true,
+    this.activityDeadAfterSilentCycles = 2,
+    this.activityKeepaliveMinConfidence = 80,
+    this.stillProbeBackoffEnabled = true,
+    this.stillProbeMaxIntervalMs = 900000,
+    this.stillProbeUseExactAlarm = true,
+    this.dopplerWakeIgnoreAfterAcquireMs = 10000,
+    this.dopplerAcquireGapMs = 5000,
+    this.stationaryDopplerWakeRequiresImu = true,
+    this.dopplerWakeImuMinRms = 1.5,
+    this.dopplerWakeSustainedMs = 20000,
   });
 
   /// Android Activity Recognition Transition API (needs the ACTIVITY_RECOGNITION
@@ -963,7 +1513,14 @@ class MotionConfig {
   final double gnssMovingSpeedMps;
 
   /// Worst speed accuracy (m/s) at which the Doppler speed is trusted.
+  /// Default 1.5 (was 1.0 up to 0.13.3). A field run had a median speed accuracy
+  /// of 1.2 m/s, so the 1.0 cap ignored most Doppler samples.
   final double gnssSpeedMaxAccuracyMps;
+
+  /// A Doppler sample whose accuracy is worse than [gnssSpeedMaxAccuracyMps] is
+  /// still trusted when `speed / speedAccuracy` is at least this (default 3.0).
+  /// `0` disables the ratio path.
+  final double gnssSpeedMinRatio;
 
   /// Consecutive fixes needed to confirm a Doppler still / moving verdict.
   final int gnssSpeedMinFixes;
@@ -1006,6 +1563,159 @@ class MotionConfig {
   /// `enableFullTracking`) on motion.
   final bool fullTrackingWhileStill;
 
+  /// While the motion state is [MotionState.still], pin the last published point and
+  /// do not emit new positions. GNSS displacement alone cannot leave still; a corroborated
+  /// wake is required (see the wake flags and [stationaryRadiusMeters]).
+  final bool stationaryLockEnabled;
+
+  /// A moving OS activity leaves still only after it has been sustained for this long
+  /// (ms). A return to `still` before the delay cancels the wake. `0` = immediate
+  /// (no delay). Applies only when already still; a moving activity while not still
+  /// still clears the stop-timeout window at once.
+  final int motionTriggerDelayMs;
+
+  /// Android: interval (ms) of Activity Recognition *updates* (the current detected
+  /// activity, not only transitions). The Transition API alone never fires if the
+  /// device was already still when tracking started. `0` disables updates and keeps
+  /// transitions only. Minimum 3 s when enabled.
+  final int activityRecognitionIntervalMs;
+
+  /// When activity recognition is enabled but no activity event has arrived for this
+  /// long after tracking started, the activity source is treated as unavailable and
+  /// the [stationaryRadiusMeters] fallback may apply.
+  final int activityStartupGraceMs;
+
+  /// Geofence-style fallback (metres from the pinned point) used to leave still only
+  /// when activity recognition is unavailable or silent. Implied speed from the pin
+  /// must stay at or below [FilterConfig.maxImpliedSpeedMps] and at least walking
+  /// pace. The still probe never uses this path by itself.
+  final double stationaryRadiusMeters;
+
+  /// Master switch of the large-radius fallback. false = only AR / IMU / Doppler can
+  /// leave still.
+  final bool stationaryGeofenceFallbackEnabled;
+
+  /// Consecutive accurate fixes beyond [stationaryRadiusMeters] needed to take the
+  /// geofence fallback.
+  final int stationaryRadiusMinFixes;
+
+  /// Leave still on a sustained moving OS activity (after [motionTriggerDelayMs]).
+  final bool stationaryWakeOnActivity;
+
+  /// Leave still on sustained IMU RMS above the motion threshold.
+  final bool stationaryWakeOnImu;
+
+  /// Leave still on GNSS Doppler speed at or above walking pace for
+  /// [gnssSpeedMinFixes] consecutive fixes (typically after a still-probe wake).
+  final bool stationaryWakeOnDoppler;
+
+  /// At tracking start, enter [MotionState.still] (and pin) as soon as the OS
+  /// activity is `still` at or above [startupStillMinConfidence] and IMU RMS
+  /// has been at or below [imuStillRms] for [startupStillMinImuWindows] windows
+  /// inside [startupStillConfirmMs]. Does not change [stopTimeoutMs] for a
+  /// moving → still transition during a trip.
+  final bool startupStillEnabled;
+
+  /// Minimum activity-recognition confidence (0–100) required for a start-in-still
+  /// decision and for treating a quiet AR source as "still, not dead".
+  final int startupStillMinConfidence;
+
+  /// Consecutive still IMU windows required, together with a still activity,
+  /// before start-in-still fires.
+  final int startupStillMinImuWindows;
+
+  /// Time window (ms) in which the still IMU windows and the still activity
+  /// must appear together to confirm start-in-still.
+  final int startupStillConfirmMs;
+
+  /// After tracking starts, do not publish a wandering trail until still is
+  /// confirmed, motion is corroborated, or [startupHoldTimeoutMs] elapses.
+  /// Armed only once IMU or activity has reported still (GNSS-only sessions
+  /// are unchanged). At most the first good fix is published, then held.
+  final bool startupHoldEnabled;
+
+  /// Maximum duration (ms) of the startup publish hold.
+  final int startupHoldTimeoutMs;
+
+  /// When the activity watchdog re-registers after a silence, grow the silent
+  /// interval (×2 each time) up to [activityWatchdogMaxMs] so a broken source
+  /// is not re-registered every [activityWatchdogMs] forever.
+  final bool activityWatchdogBackoffEnabled;
+
+  /// Cap (ms) of the activity-watchdog silent interval when backoff is on.
+  /// Default 15 minutes.
+  final int activityWatchdogMaxMs;
+
+  /// If the last activity was `still` at or above [activityKeepaliveMinConfidence],
+  /// a single quiet watchdog period re-registers but does **not** mark activity
+  /// recognition dead (and does not arm the geofence fallback) until
+  /// [activityDeadAfterSilentCycles] silent cycles have elapsed.
+  final bool activitySilenceDoesNotArmGeofence;
+
+  /// Silent watchdog cycles required, when [activitySilenceDoesNotArmGeofence]
+  /// applies, before activity recognition is treated as dead.
+  final int activityDeadAfterSilentCycles;
+
+  /// Minimum confidence (0–100) of the last `still` activity for
+  /// [activitySilenceDoesNotArmGeofence] and for still-probe backoff agreement.
+  final int activityKeepaliveMinConfidence;
+
+  /// While stationary-locked, activity is confidently still and the IMU is
+  /// still, grow the Android still-probe interval exponentially up to
+  /// [stillProbeMaxIntervalMs]. Reset to [stillProbeIntervalMs] on a
+  /// corroborated wake, a moving activity, IMU motion, or a dead AR source.
+  /// Ignored when [stillProbeIntervalMs] is 0 (probes off).
+  final bool stillProbeBackoffEnabled;
+
+  /// Cap (ms) of the still-probe interval when backoff is on. Default 15 minutes.
+  final int stillProbeMaxIntervalMs;
+
+  /// Android: when true and `SCHEDULE_EXACT_ALARM` is granted, the still-probe
+  /// alarm uses `AlarmManager.setExactAndAllowWhileIdle` so it can fire closer
+  /// to [stillProbeIntervalMs] in Doze. Otherwise (or when this is false) it
+  /// uses `setAndAllowWhileIdle`, which is throttled in Doze — typically no
+  /// more than about once every 9 minutes. A failure to set an exact alarm
+  /// falls back automatically. iOS ignores this.
+  final bool stillProbeUseExactAlarm;
+
+  /// While stationary-locked, ignore GNSS Doppler speed for this long (ms) after
+  /// GNSS (re-)acquisition, for example at the start of a still probe. The first
+  /// seconds after a cold / warm acquisition often report 1–5 m/s on a phone that
+  /// is not moving. 0 disables.
+  final int dopplerWakeIgnoreAfterAcquireMs;
+
+  /// A fix arriving more than this long (ms) after the previous one counts as a
+  /// GNSS (re-)acquisition for [dopplerWakeIgnoreAfterAcquireMs].
+  final int dopplerAcquireGapMs;
+
+  /// While stationary-locked, a Doppler wake needs corroboration: IMU RMS at or
+  /// above [dopplerWakeImuMinRms], a moving activity (walking / running /
+  /// on bicycle / in vehicle), or Doppler that has stayed at moving speed for
+  /// [dopplerWakeSustainedMs] (a smooth vehicle with low IMU). false keeps the
+  /// 0.13.0 behaviour (Doppler alone wakes, gated by [stationaryWakeOnDoppler]).
+  final bool stationaryDopplerWakeRequiresImu;
+
+  /// IMU RMS (m/s²) that corroborates a Doppler wake. Default equals
+  /// [imuJitterMotionRms] so treadmill / desk vibration does not qualify.
+  final double dopplerWakeImuMinRms;
+
+  /// Doppler moving for at least this long (ms) wakes the lock without IMU or
+  /// activity corroboration. 0 disables this path.
+  final int dopplerWakeSustainedMs;
+
+  /// Whether [speed] with [speedAccuracy] is trusted as GNSS Doppler evidence.
+  /// true when accuracy is at or below [gnssSpeedMaxAccuracyMps], or when
+  /// [gnssSpeedMinRatio] is positive and `speed / speedAccuracy` meets it.
+  /// A missing speed or a missing / negative accuracy is not usable here
+  /// (callers that treat a missing accuracy as "open" do that themselves).
+  bool isUsableDopplerSpeed(double? speed, double? speedAccuracy) {
+    if (speed == null || speed < 0 || speedAccuracy == null || speedAccuracy < 0) {
+      return false;
+    }
+    if (speedAccuracy <= gnssSpeedMaxAccuracyMps) return true;
+    return gnssSpeedMinRatio > 0 && speedAccuracy > 0 && speed / speedAccuracy >= gnssSpeedMinRatio;
+  }
+
   /// Serializes this MotionConfig to a JSON-friendly map (the format sent to the native side and stored).
   Map<String, dynamic> toMap() => {
     'enableActivityRecognition': enableActivityRecognition,
@@ -1024,6 +1734,7 @@ class MotionConfig {
     'gnssStillSpeedMps': gnssStillSpeedMps,
     'gnssMovingSpeedMps': gnssMovingSpeedMps,
     'gnssSpeedMaxAccuracyMps': gnssSpeedMaxAccuracyMps,
+    'gnssSpeedMinRatio': gnssSpeedMinRatio,
     'gnssSpeedMinFixes': gnssSpeedMinFixes,
     'imuMotionMinFixes': imuMotionMinFixes,
     'imuStrongMotionRms': imuStrongMotionRms,
@@ -1033,6 +1744,35 @@ class MotionConfig {
     'imuJitterMinFixes': imuJitterMinFixes,
     'balancedWhenAnchored': balancedWhenAnchored,
     'fullTrackingWhileStill': fullTrackingWhileStill,
+    'stationaryLockEnabled': stationaryLockEnabled,
+    'motionTriggerDelayMs': motionTriggerDelayMs,
+    'activityRecognitionIntervalMs': activityRecognitionIntervalMs,
+    'activityStartupGraceMs': activityStartupGraceMs,
+    'stationaryRadiusMeters': stationaryRadiusMeters,
+    'stationaryGeofenceFallbackEnabled': stationaryGeofenceFallbackEnabled,
+    'stationaryRadiusMinFixes': stationaryRadiusMinFixes,
+    'stationaryWakeOnActivity': stationaryWakeOnActivity,
+    'stationaryWakeOnImu': stationaryWakeOnImu,
+    'stationaryWakeOnDoppler': stationaryWakeOnDoppler,
+    'startupStillEnabled': startupStillEnabled,
+    'startupStillMinConfidence': startupStillMinConfidence,
+    'startupStillMinImuWindows': startupStillMinImuWindows,
+    'startupStillConfirmMs': startupStillConfirmMs,
+    'startupHoldEnabled': startupHoldEnabled,
+    'startupHoldTimeoutMs': startupHoldTimeoutMs,
+    'activityWatchdogBackoffEnabled': activityWatchdogBackoffEnabled,
+    'activityWatchdogMaxMs': activityWatchdogMaxMs,
+    'activitySilenceDoesNotArmGeofence': activitySilenceDoesNotArmGeofence,
+    'activityDeadAfterSilentCycles': activityDeadAfterSilentCycles,
+    'activityKeepaliveMinConfidence': activityKeepaliveMinConfidence,
+    'stillProbeBackoffEnabled': stillProbeBackoffEnabled,
+    'stillProbeMaxIntervalMs': stillProbeMaxIntervalMs,
+    'stillProbeUseExactAlarm': stillProbeUseExactAlarm,
+    'dopplerWakeIgnoreAfterAcquireMs': dopplerWakeIgnoreAfterAcquireMs,
+    'dopplerAcquireGapMs': dopplerAcquireGapMs,
+    'stationaryDopplerWakeRequiresImu': stationaryDopplerWakeRequiresImu,
+    'dopplerWakeImuMinRms': dopplerWakeImuMinRms,
+    'dopplerWakeSustainedMs': dopplerWakeSustainedMs,
   };
 
   /// Builds a MotionConfig from a map; missing keys keep their defaults.
@@ -1055,6 +1795,7 @@ class MotionConfig {
       gnssStillSpeedMps: _dd(m, 'gnssStillSpeedMps', d.gnssStillSpeedMps),
       gnssMovingSpeedMps: _dd(m, 'gnssMovingSpeedMps', d.gnssMovingSpeedMps),
       gnssSpeedMaxAccuracyMps: _dd(m, 'gnssSpeedMaxAccuracyMps', d.gnssSpeedMaxAccuracyMps),
+      gnssSpeedMinRatio: _dd(m, 'gnssSpeedMinRatio', d.gnssSpeedMinRatio),
       gnssSpeedMinFixes: _ii(m, 'gnssSpeedMinFixes', d.gnssSpeedMinFixes),
       imuMotionMinFixes: _ii(m, 'imuMotionMinFixes', d.imuMotionMinFixes),
       imuStrongMotionRms: _dd(m, 'imuStrongMotionRms', d.imuStrongMotionRms),
@@ -1064,6 +1805,67 @@ class MotionConfig {
       imuJitterMinFixes: _ii(m, 'imuJitterMinFixes', d.imuJitterMinFixes),
       balancedWhenAnchored: _bb(m, 'balancedWhenAnchored', d.balancedWhenAnchored),
       fullTrackingWhileStill: _bb(m, 'fullTrackingWhileStill', d.fullTrackingWhileStill),
+      stationaryLockEnabled: _bb(m, 'stationaryLockEnabled', d.stationaryLockEnabled),
+      motionTriggerDelayMs: _ii(m, 'motionTriggerDelayMs', d.motionTriggerDelayMs),
+      activityRecognitionIntervalMs: _ii(
+        m,
+        'activityRecognitionIntervalMs',
+        d.activityRecognitionIntervalMs,
+      ),
+      activityStartupGraceMs: _ii(m, 'activityStartupGraceMs', d.activityStartupGraceMs),
+      stationaryRadiusMeters: _dd(m, 'stationaryRadiusMeters', d.stationaryRadiusMeters),
+      stationaryGeofenceFallbackEnabled: _bb(
+        m,
+        'stationaryGeofenceFallbackEnabled',
+        d.stationaryGeofenceFallbackEnabled,
+      ),
+      stationaryRadiusMinFixes: _ii(m, 'stationaryRadiusMinFixes', d.stationaryRadiusMinFixes),
+      stationaryWakeOnActivity: _bb(m, 'stationaryWakeOnActivity', d.stationaryWakeOnActivity),
+      stationaryWakeOnImu: _bb(m, 'stationaryWakeOnImu', d.stationaryWakeOnImu),
+      stationaryWakeOnDoppler: _bb(m, 'stationaryWakeOnDoppler', d.stationaryWakeOnDoppler),
+      startupStillEnabled: _bb(m, 'startupStillEnabled', d.startupStillEnabled),
+      startupStillMinConfidence: _ii(m, 'startupStillMinConfidence', d.startupStillMinConfidence),
+      startupStillMinImuWindows: _ii(m, 'startupStillMinImuWindows', d.startupStillMinImuWindows),
+      startupStillConfirmMs: _ii(m, 'startupStillConfirmMs', d.startupStillConfirmMs),
+      startupHoldEnabled: _bb(m, 'startupHoldEnabled', d.startupHoldEnabled),
+      startupHoldTimeoutMs: _ii(m, 'startupHoldTimeoutMs', d.startupHoldTimeoutMs),
+      activityWatchdogBackoffEnabled: _bb(
+        m,
+        'activityWatchdogBackoffEnabled',
+        d.activityWatchdogBackoffEnabled,
+      ),
+      activityWatchdogMaxMs: _ii(m, 'activityWatchdogMaxMs', d.activityWatchdogMaxMs),
+      activitySilenceDoesNotArmGeofence: _bb(
+        m,
+        'activitySilenceDoesNotArmGeofence',
+        d.activitySilenceDoesNotArmGeofence,
+      ),
+      activityDeadAfterSilentCycles: _ii(
+        m,
+        'activityDeadAfterSilentCycles',
+        d.activityDeadAfterSilentCycles,
+      ),
+      activityKeepaliveMinConfidence: _ii(
+        m,
+        'activityKeepaliveMinConfidence',
+        d.activityKeepaliveMinConfidence,
+      ),
+      stillProbeBackoffEnabled: _bb(m, 'stillProbeBackoffEnabled', d.stillProbeBackoffEnabled),
+      stillProbeMaxIntervalMs: _ii(m, 'stillProbeMaxIntervalMs', d.stillProbeMaxIntervalMs),
+      stillProbeUseExactAlarm: _bb(m, 'stillProbeUseExactAlarm', d.stillProbeUseExactAlarm),
+      dopplerWakeIgnoreAfterAcquireMs: _ii(
+        m,
+        'dopplerWakeIgnoreAfterAcquireMs',
+        d.dopplerWakeIgnoreAfterAcquireMs,
+      ),
+      dopplerAcquireGapMs: _ii(m, 'dopplerAcquireGapMs', d.dopplerAcquireGapMs),
+      stationaryDopplerWakeRequiresImu: _bb(
+        m,
+        'stationaryDopplerWakeRequiresImu',
+        d.stationaryDopplerWakeRequiresImu,
+      ),
+      dopplerWakeImuMinRms: _dd(m, 'dopplerWakeImuMinRms', d.dopplerWakeImuMinRms),
+      dopplerWakeSustainedMs: _ii(m, 'dopplerWakeSustainedMs', d.dopplerWakeSustainedMs),
     );
   }
 }
@@ -1479,7 +2281,8 @@ class PayloadConfig {
   /// `indoorScore`, `indoorLikely`, `indoorReasons`, `indoorState`.
   final bool indoor;
 
-  /// `motionState`, `activity`, `stationary`, `driveMode`.
+  /// `motionState`, `activity`, `activityConfidence`, `stationary`, `driveMode`,
+  /// `leavingAnchor`, `distanceToAnchor`, `odometer`.
   final bool motion;
 
   /// `pressureHpa`, `baroAltitude`, `relativeAltitude`, `floorChange`, `floor`,
@@ -1489,7 +2292,8 @@ class PayloadConfig {
   /// `batteryLevel`, `isCharging`, `wifiOn`.
   final bool device;
 
-  /// `quality`, `ageMs`, `filtered`, `rawLatitude`, `rawLongitude`, `rawAccuracy`, `reducedAccuracy`.
+  /// `quality`, `ageMs`, `filtered`, `rawLatitude`, `rawLongitude`, `rawAccuracy`, `reducedAccuracy`,
+  /// `filterDecision`.
   final bool quality;
 
   /// `snappedLatitude`, `snappedLongitude`, `snapConfidence` (only present when a
@@ -1514,7 +2318,16 @@ class PayloadConfig {
     'imu': ['imuRms', 'imuSamples'],
     'mock': ['isMock', 'mockSuspected', 'mockScore', 'mockReasons', 'developerOptionsEnabled'],
     'indoor': ['indoorScore', 'indoorLikely', 'indoorReasons', 'indoorState'],
-    'motion': ['motionState', 'activity', 'stationary', 'driveMode'],
+    'motion': [
+      'motionState',
+      'activity',
+      'activityConfidence',
+      'stationary',
+      'driveMode',
+      'leavingAnchor',
+      'distanceToAnchor',
+      'odometer',
+    ],
     'barometer': [
       'pressureHpa',
       'baroAltitude',
@@ -1534,6 +2347,7 @@ class PayloadConfig {
       'rawAccuracy',
       'reducedAccuracy',
       'preset',
+      'filterDecision',
     ],
     'snap': ['snappedLatitude', 'snappedLongitude', 'snapConfidence'],
   };

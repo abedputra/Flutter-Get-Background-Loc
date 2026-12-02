@@ -142,6 +142,8 @@ class FlutterGetBackgroundLocPlugin :
                         call.argument<String>("priority") == "balanced",
                         (call.argument<Number>("intervalMs") ?: 0).toLong(),
                         (call.argument<Number>("minDistanceMeters") ?: 0).toFloat(),
+                        call.argument<Boolean>("stillProbeBackoffActive"),
+                        call.argument<Number>("stillProbeIntervalMs")?.toLong(),
                     ),
                 )
                 "setActivityType" -> result.success(true) // iOS only: no-op on Android

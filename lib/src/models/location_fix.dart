@@ -96,6 +96,12 @@ class LocationFix {
     this.altitudeMslAccuracy,
     this.reducedAccuracy = false,
     this.wifiOn,
+    this.activityConfidence,
+    this.distanceToAnchor,
+    this.leavingAnchor = false,
+    this.filterDecision,
+    this.odometer,
+    this.wakeSource,
   });
 
   /// Latitude in degrees (WGS 84).
@@ -306,6 +312,28 @@ class LocationFix {
   /// to be connected - the fused provider scans for access points). `null` = unknown / iOS.
   final bool? wifiOn;
 
+  /// OS activity-recognition confidence (0-100), when the platform reports it.
+  final int? activityConfidence;
+
+  /// Distance (m) from the current stationary anchor to this raw fix; null when not anchored.
+  final double? distanceToAnchor;
+
+  /// True when the filter considers the device to be leaving the stationary anchor
+  /// (enough consecutive fixes outside the exit radius).
+  final bool leavingAnchor;
+
+  /// Filter decision name for this fix (`accepted`, `pinned`, `rejectedSpeedJump`, ...).
+  final String? filterDecision;
+
+  /// Cumulative distance (m) of published fixes whose accuracy was at or below
+  /// [FilterConfig.odometerAccuracyThresholdMeters].
+  final double? odometer;
+
+  /// What woke the device out of the stationary lock for the current moving
+  /// period: `imu`, `doppler`, `activity`, `displacement` or `geofence`. null
+  /// while still / locked or before the first wake.
+  final String? wakeSource;
+
   /// Speed in km/h, null when unknown.
   double? get speedKmh => speed == null ? null : speed! * 3.6;
 
@@ -376,6 +404,12 @@ class LocationFix {
       altitudeMslAccuracy: _d(map['altitudeMslAccuracy']),
       reducedAccuracy: map['reducedAccuracy'] as bool? ?? false,
       wifiOn: map['wifiOn'] as bool?,
+      activityConfidence: _i(map['activityConfidence']),
+      distanceToAnchor: _d(map['distanceToAnchor']),
+      leavingAnchor: _b(map['leavingAnchor']) ?? false,
+      filterDecision: map['filterDecision'] as String?,
+      odometer: _d(map['odometer']),
+      wakeSource: map['wakeSource'] as String?,
     );
   }
 
@@ -440,6 +474,12 @@ class LocationFix {
     'altitudeMslAccuracy': altitudeMslAccuracy,
     'reducedAccuracy': reducedAccuracy,
     'wifiOn': wifiOn,
+    'activityConfidence': activityConfidence,
+    'distanceToAnchor': distanceToAnchor,
+    'leavingAnchor': leavingAnchor,
+    'filterDecision': filterDecision,
+    'odometer': odometer,
+    'wakeSource': wakeSource,
   };
 
   /// JSON body sent to a server (nulls removed, ISO timestamp, km/h).
@@ -494,6 +534,12 @@ class LocationFix {
     double? altitudeMslAccuracy,
     bool? reducedAccuracy,
     bool? wifiOn,
+    int? activityConfidence,
+    double? distanceToAnchor,
+    bool? leavingAnchor,
+    String? filterDecision,
+    double? odometer,
+    String? wakeSource,
   }) => LocationFix(
     latitude: latitude ?? this.latitude,
     longitude: longitude ?? this.longitude,
@@ -554,6 +600,12 @@ class LocationFix {
     altitudeMslAccuracy: altitudeMslAccuracy ?? this.altitudeMslAccuracy,
     reducedAccuracy: reducedAccuracy ?? this.reducedAccuracy,
     wifiOn: wifiOn ?? this.wifiOn,
+    activityConfidence: activityConfidence ?? this.activityConfidence,
+    distanceToAnchor: distanceToAnchor ?? this.distanceToAnchor,
+    leavingAnchor: leavingAnchor ?? this.leavingAnchor,
+    filterDecision: filterDecision ?? this.filterDecision,
+    odometer: odometer ?? this.odometer,
+    wakeSource: wakeSource ?? this.wakeSource,
   );
 
   @override

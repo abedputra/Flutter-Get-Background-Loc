@@ -102,17 +102,28 @@ class BackgroundRuntime {
         await _publishMotionChange(p);
         await _publishDriveChange(p);
       case 'motion':
-        // OS activity recognition (Android Transition API / iOS CMMotionActivity).
+        // OS activity recognition (Android Transition API + activity updates /
+        // iOS CMMotionActivity).
         final activity = event['activity'];
         if (activity is String) {
+          final prev = p.motion.activity;
           p.onActivity(
             activity,
             entering: event['transition'] != 'exit',
             timestampMs: (event['timestamp'] as num?)?.toInt(),
+            confidence: (event['confidence'] as num?)?.toInt(),
           );
-          await _publishMotionChange(p, force: true, activity: activity);
+          // Periodic "still" updates must not spam the UI; publish on a change.
+          await _publishMotionChange(p, force: activity != prev, activity: activity);
           await _publishDriveChange(p);
         }
+      case 'activityStatus':
+        p.onActivityStatus(
+          permitted: event['permitted'] as bool?,
+          registered: event['registered'] as bool?,
+          failed: event['failed'] as bool?,
+          timestampMs: (event['timestamp'] as num?)?.toInt(),
+        );
       case 'config':
         final cfg = event['config'];
         if (cfg is Map) {
@@ -161,8 +172,10 @@ class BackgroundRuntime {
       'type': 'motion',
       'state': state.name,
       'activity': activity ?? p.motion.activity,
+      'activityConfidence': p.motion.activityConfidence,
       'stillForMs': p.motion.stillForMs(ref),
       'driveMode': p.drive.active,
+      'wakeSource': p.motion.currentWakeSource(nowMs),
       'timestamp': DateTime.now().millisecondsSinceEpoch,
     });
     if (changed != null) {
@@ -173,6 +186,7 @@ class BackgroundRuntime {
   }
 
   bool _lowPower = false;
+  bool _probeBackoffActive = false;
 
   /// Switches the native location priority between high accuracy and the balanced / sparse
   /// "low power" mode (`motion.balancedWhileStill`): low power while the motion state is
@@ -188,17 +202,21 @@ class BackgroundRuntime {
         p.engine.isAnchored &&
         !p.drive.active &&
         !p.motion.hasRecentMotion(ts);
-    // A fix outside the anchor's exit radius may be the start of a drive: probe with high
-    // accuracy so the outward trail can be confirmed (or dismissed) within seconds.
-    final wanted = m.balancedWhileStill && (still || anchored) && !p.engine.leavingAnchor;
-    if (wanted == _lowPower) return;
+    // A still probe is the high-accuracy window while still. leavingAnchor no longer
+    // raises accuracy by itself; a corroborated wake (state leaves still) does.
+    final wanted = m.balancedWhileStill && (still || anchored);
+    final backoff = wanted && still && p.motion.probeBackoffAgreed(ts);
+    if (wanted == _lowPower && backoff == _probeBackoffActive) return;
     _lowPower = wanted;
+    _probeBackoffActive = backoff;
     await _safe(
       () => platform.setLocationPriority(
         wanted ? 'balanced' : 'high',
         m.stillIntervalMs,
         minDistanceMeters: wanted ? m.stillMinDistanceMeters : 0,
         iosAccuracy: wanted ? m.stillIosAccuracy : null,
+        stillProbeBackoffActive: backoff,
+        stillProbeIntervalMs: backoff ? null : m.stillProbeIntervalMs,
       ),
     );
   }
@@ -212,9 +230,11 @@ class BackgroundRuntime {
       'type': 'motion',
       'state': p.motion.state(now).name,
       'activity': p.motion.activity,
+      'activityConfidence': p.motion.activityConfidence,
       'stillForMs': p.motion.stillForMs(now),
       'driveMode': drive,
       'driveReason': p.drive.lastReason,
+      'wakeSource': p.motion.currentWakeSource(now),
       'timestamp': now,
     });
     final ios = p.config.ios;

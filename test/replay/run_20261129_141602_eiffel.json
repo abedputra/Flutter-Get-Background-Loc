@@ -1,0 +1,3171 @@
+{
+ "description": "Synthetic Eiffel Tower offsets replayed from a private indoor run: phone on a treadmill (truly stationary) after a short walk, with still-probe re-acquisitions. No real coordinates. Origin is the median of the first 30 seconds of raw fixes. speedAccuracy was not logged by that bench build; the test helper assumes 0.5 m/s when a speed is present.",
+ "source_run_id": "20261129_141602",
+ "landmark": "Eiffel Tower",
+ "count": 350,
+ "duration_s": 849.549,
+ "fixes": [
+  {
+   "t_s": 0.0,
+   "east": 7.73,
+   "north": 1.42,
+   "accuracy": 6.4,
+   "imuRms": 2.466043,
+   "speed": 6.697
+  },
+  {
+   "t_s": 1.003,
+   "east": 4.3,
+   "north": 2.66,
+   "accuracy": 5.95,
+   "imuRms": 2.36556,
+   "speed": 0.208
+  },
+  {
+   "t_s": 1.999,
+   "east": 0.95,
+   "north": 0.36,
+   "accuracy": 5.433,
+   "imuRms": 2.460926,
+   "speed": 0.14
+  },
+  {
+   "t_s": 3.003,
+   "east": 0.95,
+   "north": 0.56,
+   "accuracy": 4.85,
+   "imuRms": 2.380144,
+   "speed": 0.085
+  },
+  {
+   "t_s": 4.0,
+   "east": 0.71,
+   "north": 0.14,
+   "accuracy": 4.44,
+   "imuRms": 2.157129,
+   "speed": 0.06
+  },
+  {
+   "t_s": 5.001,
+   "east": 0.62,
+   "north": -0.14,
+   "accuracy": 3.64,
+   "imuRms": 2.501367,
+   "speed": 0.048
+  },
+  {
+   "t_s": 6.206,
+   "east": 0.56,
+   "north": -0.14,
+   "accuracy": 3.46,
+   "imuRms": 2.235,
+   "speed": 0.048
+  },
+  {
+   "t_s": 6.983,
+   "east": 0.36,
+   "north": -0.12,
+   "accuracy": 3.328,
+   "imuRms": 2.648572,
+   "speed": 0.616
+  },
+  {
+   "t_s": 7.624,
+   "east": 0.29,
+   "north": 0.01,
+   "accuracy": 3.128,
+   "imuRms": 2.410243,
+   "speed": 0.68
+  },
+  {
+   "t_s": 8.109,
+   "east": 0.19,
+   "north": -0.02,
+   "accuracy": 3.1,
+   "imuRms": 1.872729,
+   "speed": 0.314
+  },
+  {
+   "t_s": 8.617,
+   "east": 0.1,
+   "north": -0.13,
+   "accuracy": 3.089,
+   "imuRms": 2.625007,
+   "speed": 0.127
+  },
+  {
+   "t_s": 9.41,
+   "east": 0.07,
+   "north": -0.16,
+   "accuracy": 3.1,
+   "imuRms": 2.393302,
+   "speed": 0.163
+  },
+  {
+   "t_s": 10.051,
+   "east": 0.04,
+   "north": -0.12,
+   "accuracy": 3.145,
+   "imuRms": 2.525608,
+   "speed": 0.079
+  },
+  {
+   "t_s": 10.662,
+   "east": 0.03,
+   "north": -0.11,
+   "accuracy": 3.133,
+   "imuRms": 2.578147,
+   "speed": 0.112
+  },
+  {
+   "t_s": 11.303,
+   "east": 0.02,
+   "north": 0.01,
+   "accuracy": 3.0,
+   "imuRms": 2.396992,
+   "speed": 0.14
+  },
+  {
+   "t_s": 11.924,
+   "east": 0.02,
+   "north": 0.17,
+   "accuracy": 3.0,
+   "imuRms": 2.354942,
+   "speed": 0.117
+  },
+  {
+   "t_s": 12.584,
+   "east": 0.0,
+   "north": 0.27,
+   "accuracy": 3.0,
+   "imuRms": 2.327183,
+   "speed": 0.157
+  },
+  {
+   "t_s": 13.331,
+   "east": 0.0,
+   "north": 0.44,
+   "accuracy": 3.0,
+   "imuRms": 2.558995,
+   "speed": 0.128
+  },
+  {
+   "t_s": 13.788,
+   "east": 0.01,
+   "north": 0.59,
+   "accuracy": 3.0,
+   "imuRms": 1.984469,
+   "speed": 0.133
+  },
+  {
+   "t_s": 14.409,
+   "east": 0.02,
+   "north": 0.69,
+   "accuracy": 3.0,
+   "imuRms": 2.55033,
+   "speed": 0.129
+  },
+  {
+   "t_s": 15.185,
+   "east": 0.06,
+   "north": 0.91,
+   "accuracy": 3.0,
+   "imuRms": 2.568526,
+   "speed": 0.139
+  },
+  {
+   "t_s": 15.671,
+   "east": 0.08,
+   "north": 1.02,
+   "accuracy": 3.0,
+   "imuRms": 1.871217,
+   "speed": 0.172
+  },
+  {
+   "t_s": 16.429,
+   "east": 0.07,
+   "north": 1.25,
+   "accuracy": 3.0,
+   "imuRms": 2.680322,
+   "speed": 0.232
+  },
+  {
+   "t_s": 16.903,
+   "east": -0.02,
+   "north": 1.24,
+   "accuracy": 3.0,
+   "imuRms": 1.847631,
+   "speed": 0.128
+  },
+  {
+   "t_s": 17.526,
+   "east": -0.04,
+   "north": 1.3,
+   "accuracy": 3.0,
+   "imuRms": 2.455315,
+   "speed": 0.157
+  },
+  {
+   "t_s": 18.049,
+   "east": -0.11,
+   "north": 1.2,
+   "accuracy": 3.0,
+   "imuRms": 2.681985,
+   "speed": 0.087
+  },
+  {
+   "t_s": 18.617,
+   "east": -0.28,
+   "north": 0.85,
+   "accuracy": 3.0,
+   "imuRms": 2.449161,
+   "speed": 0.097
+  },
+  {
+   "t_s": 19.564,
+   "east": -0.42,
+   "north": 0.65,
+   "accuracy": 3.0,
+   "imuRms": 2.349605,
+   "speed": 0.088
+  },
+  {
+   "t_s": 20.069,
+   "east": -0.51,
+   "north": 0.41,
+   "accuracy": 3.0,
+   "imuRms": 2.02443,
+   "speed": 0.045
+  },
+  {
+   "t_s": 20.69,
+   "east": -0.55,
+   "north": 0.27,
+   "accuracy": 3.0,
+   "imuRms": 2.396634,
+   "speed": 0.091
+  },
+  {
+   "t_s": 21.331,
+   "east": -0.67,
+   "north": -0.01,
+   "accuracy": 3.0,
+   "imuRms": 1.976289,
+   "speed": 0.057
+  },
+  {
+   "t_s": 21.942,
+   "east": -0.81,
+   "north": -0.45,
+   "accuracy": 3.0,
+   "imuRms": 2.482418,
+   "speed": 0.088
+  },
+  {
+   "t_s": 22.603,
+   "east": -0.86,
+   "north": -0.63,
+   "accuracy": 3.0,
+   "imuRms": 2.440667,
+   "speed": 0.114
+  },
+  {
+   "t_s": 23.204,
+   "east": -1.01,
+   "north": -1.15,
+   "accuracy": 3.0,
+   "imuRms": 2.363742,
+   "speed": 0.086
+  },
+  {
+   "t_s": 23.806,
+   "east": -1.17,
+   "north": -1.55,
+   "accuracy": 3.0,
+   "imuRms": 2.021381,
+   "speed": 0.109
+  },
+  {
+   "t_s": 24.631,
+   "east": -1.14,
+   "north": -1.62,
+   "accuracy": 3.0,
+   "imuRms": 2.794444,
+   "speed": 0.125
+  },
+  {
+   "t_s": 25.243,
+   "east": -1.17,
+   "north": -1.73,
+   "accuracy": 3.0,
+   "imuRms": 2.26197,
+   "speed": 0.126
+  },
+  {
+   "t_s": 25.864,
+   "east": -1.3,
+   "north": -2.1,
+   "accuracy": 3.0,
+   "imuRms": 2.678492,
+   "speed": 0.097
+  },
+  {
+   "t_s": 26.35,
+   "east": -1.3,
+   "north": -2.15,
+   "accuracy": 3.0,
+   "imuRms": 1.59487,
+   "speed": 0.106
+  },
+  {
+   "t_s": 27.107,
+   "east": -1.36,
+   "north": -2.45,
+   "accuracy": 3.0,
+   "imuRms": 2.97713,
+   "speed": 0.054
+  },
+  {
+   "t_s": 27.68,
+   "east": -1.38,
+   "north": -2.57,
+   "accuracy": 3.0,
+   "imuRms": 2.377575,
+   "speed": 0.094
+  },
+  {
+   "t_s": 28.408,
+   "east": -1.44,
+   "north": -2.91,
+   "accuracy": 3.0,
+   "imuRms": 2.880636,
+   "speed": 0.112
+  },
+  {
+   "t_s": 29.028,
+   "east": -1.52,
+   "north": -3.33,
+   "accuracy": 3.0,
+   "imuRms": 2.408954,
+   "speed": 0.079
+  },
+  {
+   "t_s": 29.63,
+   "east": -1.53,
+   "north": -3.39,
+   "accuracy": 3.0,
+   "imuRms": 2.205528,
+   "speed": 0.116
+  },
+  {
+   "t_s": 30.184,
+   "east": -1.49,
+   "north": -3.7,
+   "accuracy": 3.0,
+   "imuRms": 2.041914,
+   "speed": 0.097
+  },
+  {
+   "t_s": 30.951,
+   "east": -1.38,
+   "north": -4.25,
+   "accuracy": 3.0,
+   "imuRms": 2.763788,
+   "speed": 0.07
+  },
+  {
+   "t_s": 31.64,
+   "east": -1.31,
+   "north": -4.35,
+   "accuracy": 3.0,
+   "imuRms": 2.322507,
+   "speed": 0.115
+  },
+  {
+   "t_s": 32.689,
+   "east": -1.12,
+   "north": -4.82,
+   "accuracy": 3.0,
+   "imuRms": 2.248593,
+   "speed": 0.102
+  },
+  {
+   "t_s": 33.485,
+   "east": -0.92,
+   "north": -5.48,
+   "accuracy": 3.0,
+   "imuRms": 3.227854,
+   "speed": 0.086
+  },
+  {
+   "t_s": 34.087,
+   "east": -0.71,
+   "north": -5.99,
+   "accuracy": 3.0,
+   "imuRms": 2.529433,
+   "speed": 0.044
+  },
+  {
+   "t_s": 34.669,
+   "east": -0.62,
+   "north": -6.18,
+   "accuracy": 3.0,
+   "imuRms": 2.494006,
+   "speed": 0.086
+  },
+  {
+   "t_s": 35.29,
+   "east": -0.32,
+   "north": -6.72,
+   "accuracy": 3.0,
+   "imuRms": 2.507983,
+   "speed": 0.113
+  },
+  {
+   "t_s": 35.931,
+   "east": -0.04,
+   "north": -7.1,
+   "accuracy": 3.0,
+   "imuRms": 2.76854,
+   "speed": 0.125
+  },
+  {
+   "t_s": 36.523,
+   "east": 0.03,
+   "north": -7.1,
+   "accuracy": 3.0,
+   "imuRms": 2.342799,
+   "speed": 0.168
+  },
+  {
+   "t_s": 37.164,
+   "east": 0.21,
+   "north": -7.23,
+   "accuracy": 3.0,
+   "imuRms": 2.073289,
+   "speed": 0.121
+  },
+  {
+   "t_s": 37.62,
+   "east": 0.35,
+   "north": -7.38,
+   "accuracy": 3.0,
+   "imuRms": 2.224322,
+   "speed": 0.113
+  },
+  {
+   "t_s": 38.542,
+   "east": 0.45,
+   "north": -7.41,
+   "accuracy": 3.0,
+   "imuRms": 2.836074,
+   "speed": 0.123
+  },
+  {
+   "t_s": 39.066,
+   "east": 0.55,
+   "north": -7.48,
+   "accuracy": 3.0,
+   "imuRms": 2.428503,
+   "speed": 0.138
+  },
+  {
+   "t_s": 39.615,
+   "east": 0.72,
+   "north": -7.51,
+   "accuracy": 3.0,
+   "imuRms": 2.633617,
+   "speed": 0.113
+  },
+  {
+   "t_s": 40.308,
+   "east": 0.82,
+   "north": -7.48,
+   "accuracy": 3.0,
+   "imuRms": 2.272255,
+   "speed": 0.142
+  },
+  {
+   "t_s": 41.047,
+   "east": 1.04,
+   "north": -7.49,
+   "accuracy": 3.0,
+   "imuRms": 2.765219,
+   "speed": 0.143
+  },
+  {
+   "t_s": 41.61,
+   "east": 1.1,
+   "north": -7.4,
+   "accuracy": 3.0,
+   "imuRms": 2.557007,
+   "speed": 0.176
+  },
+  {
+   "t_s": 42.25,
+   "east": 1.18,
+   "north": -7.28,
+   "accuracy": 3.0,
+   "imuRms": 2.731673,
+   "speed": 0.121
+  },
+  {
+   "t_s": 42.803,
+   "east": 1.14,
+   "north": -7.19,
+   "accuracy": 3.0,
+   "imuRms": 2.680586,
+   "speed": 0.12
+  },
+  {
+   "t_s": 43.61,
+   "east": 1.11,
+   "north": -7.09,
+   "accuracy": 3.0,
+   "imuRms": 2.988533,
+   "speed": 0.137
+  },
+  {
+   "t_s": 44.105,
+   "east": 1.04,
+   "north": -7.06,
+   "accuracy": 3.0,
+   "imuRms": 2.174094,
+   "speed": 0.076
+  },
+  {
+   "t_s": 44.617,
+   "east": 0.88,
+   "north": -6.91,
+   "accuracy": 3.0,
+   "imuRms": 2.610747,
+   "speed": 0.084
+  },
+  {
+   "t_s": 45.289,
+   "east": 0.81,
+   "north": -6.78,
+   "accuracy": 3.0,
+   "imuRms": 2.251901,
+   "speed": 0.081
+  },
+  {
+   "t_s": 46.124,
+   "east": 0.6,
+   "north": -6.55,
+   "accuracy": 3.0,
+   "imuRms": 3.15176,
+   "speed": 0.096
+  },
+  {
+   "t_s": 46.629,
+   "east": 0.5,
+   "north": -6.44,
+   "accuracy": 3.0,
+   "imuRms": 1.555734,
+   "speed": 0.129
+  },
+  {
+   "t_s": 47.289,
+   "east": 0.29,
+   "north": -6.35,
+   "accuracy": 3.0,
+   "imuRms": 2.635892,
+   "speed": 0.098
+  },
+  {
+   "t_s": 47.91,
+   "east": -0.06,
+   "north": -6.35,
+   "accuracy": 3.0,
+   "imuRms": 2.888473,
+   "speed": 0.084
+  },
+  {
+   "t_s": 48.551,
+   "east": -0.12,
+   "north": -6.31,
+   "accuracy": 3.0,
+   "imuRms": 2.577509,
+   "speed": 0.13
+  },
+  {
+   "t_s": 49.143,
+   "east": -0.31,
+   "north": -6.18,
+   "accuracy": 3.0,
+   "imuRms": 2.914334,
+   "speed": 0.127
+  },
+  {
+   "t_s": 49.609,
+   "east": -0.52,
+   "north": -6.19,
+   "accuracy": 3.0,
+   "imuRms": 2.545708,
+   "speed": 0.104
+  },
+  {
+   "t_s": 50.589,
+   "east": -0.66,
+   "north": -6.1,
+   "accuracy": 3.0,
+   "imuRms": 2.218164,
+   "speed": 0.113
+  },
+  {
+   "t_s": 51.25,
+   "east": -0.85,
+   "north": -6.08,
+   "accuracy": 3.0,
+   "imuRms": 2.321516,
+   "speed": 0.173
+  },
+  {
+   "t_s": 51.744,
+   "east": -1.01,
+   "north": -6.25,
+   "accuracy": 3.0,
+   "imuRms": 1.742058,
+   "speed": 0.121
+  },
+  {
+   "t_s": 52.531,
+   "east": -1.1,
+   "north": -6.32,
+   "accuracy": 3.0,
+   "imuRms": 2.841618,
+   "speed": 0.23
+  },
+  {
+   "t_s": 53.046,
+   "east": -1.2,
+   "north": -6.87,
+   "accuracy": 3.0,
+   "imuRms": 2.490678,
+   "speed": 0.255
+  },
+  {
+   "t_s": 53.648,
+   "east": -1.21,
+   "north": -6.86,
+   "accuracy": 3.0,
+   "imuRms": 2.444163,
+   "speed": 0.274
+  },
+  {
+   "t_s": 54.326,
+   "east": -1.16,
+   "north": -7.12,
+   "accuracy": 3.0,
+   "imuRms": 2.628915,
+   "speed": 0.335
+  },
+  {
+   "t_s": 54.929,
+   "east": -1.11,
+   "north": -7.58,
+   "accuracy": 3.0,
+   "imuRms": 2.292395,
+   "speed": 0.401
+  },
+  {
+   "t_s": 55.57,
+   "east": -0.99,
+   "north": -7.39,
+   "accuracy": 3.0,
+   "imuRms": 2.064158,
+   "speed": 0.423
+  },
+  {
+   "t_s": 56.191,
+   "east": -0.97,
+   "north": -7.62,
+   "accuracy": 3.0,
+   "imuRms": 2.926281,
+   "speed": 0.493
+  },
+  {
+   "t_s": 56.783,
+   "east": -0.93,
+   "north": -7.82,
+   "accuracy": 3.0,
+   "imuRms": 1.602726,
+   "speed": 0.386
+  },
+  {
+   "t_s": 57.531,
+   "east": -0.75,
+   "north": -7.68,
+   "accuracy": 3.0,
+   "imuRms": 2.04018,
+   "speed": 0.551
+  },
+  {
+   "t_s": 58.084,
+   "east": -0.68,
+   "north": -8.13,
+   "accuracy": 3.0,
+   "imuRms": 2.083747,
+   "speed": 0.553
+  },
+  {
+   "t_s": 58.612,
+   "east": -0.74,
+   "north": -8.57,
+   "accuracy": 3.0,
+   "imuRms": 2.227337,
+   "speed": 0.204
+  },
+  {
+   "t_s": 59.21,
+   "east": -0.79,
+   "north": -8.85,
+   "accuracy": 3.0,
+   "imuRms": 1.764275,
+   "speed": 0.274
+  },
+  {
+   "t_s": 59.87,
+   "east": -0.84,
+   "north": -9.43,
+   "accuracy": 3.0,
+   "imuRms": 2.315375,
+   "speed": 0.122
+  },
+  {
+   "t_s": 60.549,
+   "east": -0.83,
+   "north": -9.47,
+   "accuracy": 3.0,
+   "imuRms": 2.277195,
+   "speed": 0.176
+  },
+  {
+   "t_s": 61.21,
+   "east": -0.67,
+   "north": -9.69,
+   "accuracy": 3.0,
+   "imuRms": 2.853546,
+   "speed": 0.377
+  },
+  {
+   "t_s": 61.87,
+   "east": -0.58,
+   "north": -9.84,
+   "accuracy": 3.0,
+   "imuRms": 2.89493,
+   "speed": 0.36
+  },
+  {
+   "t_s": 62.627,
+   "east": -0.44,
+   "north": -9.6,
+   "accuracy": 3.0,
+   "imuRms": 2.768855,
+   "speed": 0.528
+  },
+  {
+   "t_s": 63.268,
+   "east": -0.31,
+   "north": -9.49,
+   "accuracy": 3.0,
+   "imuRms": 2.736481,
+   "speed": 0.603
+  },
+  {
+   "t_s": 63.723,
+   "east": -0.28,
+   "north": -9.71,
+   "accuracy": 3.0,
+   "imuRms": 1.730045,
+   "speed": 0.483
+  },
+  {
+   "t_s": 64.383,
+   "east": -0.19,
+   "north": -9.39,
+   "accuracy": 3.0,
+   "imuRms": 2.705244,
+   "speed": 0.682
+  },
+  {
+   "t_s": 65.17,
+   "east": -0.04,
+   "north": -9.3,
+   "accuracy": 3.0,
+   "imuRms": 2.677161,
+   "speed": 0.591
+  },
+  {
+   "t_s": 65.623,
+   "east": -0.04,
+   "north": -9.79,
+   "accuracy": 3.0,
+   "imuRms": 2.206623,
+   "speed": 0.378
+  },
+  {
+   "t_s": 66.247,
+   "east": 0.02,
+   "north": -9.8,
+   "accuracy": 3.0,
+   "imuRms": 1.699651,
+   "speed": 0.534
+  },
+  {
+   "t_s": 67.025,
+   "east": -0.03,
+   "north": -10.22,
+   "accuracy": 3.0,
+   "imuRms": 2.717436,
+   "speed": 0.494
+  },
+  {
+   "t_s": 67.549,
+   "east": 0.03,
+   "north": -10.05,
+   "accuracy": 3.0,
+   "imuRms": 2.092983,
+   "speed": 0.512
+  },
+  {
+   "t_s": 68.171,
+   "east": -0.03,
+   "north": -10.46,
+   "accuracy": 3.0,
+   "imuRms": 2.558355,
+   "speed": 0.456
+  },
+  {
+   "t_s": 68.889,
+   "east": -0.1,
+   "north": -10.74,
+   "accuracy": 3.0,
+   "imuRms": 2.643483,
+   "speed": 0.265
+  },
+  {
+   "t_s": 69.51,
+   "east": -0.03,
+   "north": -10.57,
+   "accuracy": 3.0,
+   "imuRms": 2.298425,
+   "speed": 0.377
+  },
+  {
+   "t_s": 69.986,
+   "east": -0.02,
+   "north": -10.66,
+   "accuracy": 3.0,
+   "imuRms": 1.553626,
+   "speed": 0.23
+  },
+  {
+   "t_s": 70.614,
+   "east": -0.07,
+   "north": -10.9,
+   "accuracy": 3.0,
+   "imuRms": 2.430249,
+   "speed": 0.128
+  },
+  {
+   "t_s": 71.306,
+   "east": -0.04,
+   "north": -11.01,
+   "accuracy": 3.0,
+   "imuRms": 2.154241,
+   "speed": 0.171
+  },
+  {
+   "t_s": 71.947,
+   "east": -0.08,
+   "north": -11.17,
+   "accuracy": 3.0,
+   "imuRms": 2.765347,
+   "speed": 0.201
+  },
+  {
+   "t_s": 72.588,
+   "east": -0.03,
+   "north": -11.07,
+   "accuracy": 3.0,
+   "imuRms": 3.312483,
+   "speed": 0.232
+  },
+  {
+   "t_s": 73.306,
+   "east": -0.07,
+   "north": -11.09,
+   "accuracy": 3.0,
+   "imuRms": 2.250193,
+   "speed": 0.22
+  },
+  {
+   "t_s": 73.83,
+   "east": -0.17,
+   "north": -11.18,
+   "accuracy": 3.0,
+   "imuRms": 1.493485,
+   "speed": 0.123
+  },
+  {
+   "t_s": 74.49,
+   "east": -0.18,
+   "north": -11.09,
+   "accuracy": 3.0,
+   "imuRms": 2.286214,
+   "speed": 0.202
+  },
+  {
+   "t_s": 75.151,
+   "east": -0.19,
+   "north": -10.9,
+   "accuracy": 3.0,
+   "imuRms": 4.202891,
+   "speed": 0.237
+  },
+  {
+   "t_s": 75.609,
+   "east": -0.18,
+   "north": -10.66,
+   "accuracy": 3.0,
+   "imuRms": 2.80344,
+   "speed": 0.167
+  },
+  {
+   "t_s": 76.587,
+   "east": -0.14,
+   "north": -10.4,
+   "accuracy": 3.0,
+   "imuRms": 2.733517,
+   "speed": 0.202
+  },
+  {
+   "t_s": 77.131,
+   "east": -0.1,
+   "north": -9.97,
+   "accuracy": 3.0,
+   "imuRms": 1.66503,
+   "speed": 0.284
+  },
+  {
+   "t_s": 77.631,
+   "east": -0.06,
+   "north": -9.71,
+   "accuracy": 3.0,
+   "imuRms": 2.891046,
+   "speed": 0.312
+  },
+  {
+   "t_s": 78.403,
+   "east": -0.1,
+   "north": -9.31,
+   "accuracy": 3.0,
+   "imuRms": 2.092781,
+   "speed": 0.361
+  },
+  {
+   "t_s": 79.17,
+   "east": -0.07,
+   "north": -9.0,
+   "accuracy": 3.0,
+   "imuRms": 3.095186,
+   "speed": 0.317
+  },
+  {
+   "t_s": 79.81,
+   "east": -0.01,
+   "north": -9.23,
+   "accuracy": 3.0,
+   "imuRms": 3.976102,
+   "speed": 0.207
+  },
+  {
+   "t_s": 80.631,
+   "east": 0.08,
+   "north": -8.98,
+   "accuracy": 3.0,
+   "imuRms": 2.6698,
+   "speed": 0.309
+  },
+  {
+   "t_s": 81.587,
+   "east": 0.18,
+   "north": -8.99,
+   "accuracy": 3.0,
+   "imuRms": 2.122053,
+   "speed": 0.373
+  },
+  {
+   "t_s": 82.344,
+   "east": 0.35,
+   "north": -9.18,
+   "accuracy": 3.0,
+   "imuRms": 3.623022,
+   "speed": 0.441
+  },
+  {
+   "t_s": 82.946,
+   "east": 0.56,
+   "north": -9.62,
+   "accuracy": 3.0,
+   "imuRms": 2.594281,
+   "speed": 0.437
+  },
+  {
+   "t_s": 83.567,
+   "east": 0.76,
+   "north": -9.46,
+   "accuracy": 3.0,
+   "imuRms": 5.673554,
+   "speed": 0.45
+  },
+  {
+   "t_s": 84.618,
+   "east": 1.21,
+   "north": -10.56,
+   "accuracy": 3.0,
+   "imuRms": 2.119665,
+   "speed": 0.379
+  },
+  {
+   "t_s": 85.509,
+   "east": 1.53,
+   "north": -10.72,
+   "accuracy": 3.0,
+   "imuRms": 3.315664,
+   "speed": 0.398
+  },
+  {
+   "t_s": 86.622,
+   "east": 1.73,
+   "north": -11.04,
+   "accuracy": 3.0,
+   "imuRms": 0.421389,
+   "speed": 0.341
+  },
+  {
+   "t_s": 87.621,
+   "east": 1.83,
+   "north": -11.06,
+   "accuracy": 3.0,
+   "imuRms": 0.333837,
+   "speed": 0.252
+  },
+  {
+   "t_s": 88.619,
+   "east": 1.81,
+   "north": -11.3,
+   "accuracy": 3.0,
+   "imuRms": 0.483118,
+   "speed": 0.076
+  },
+  {
+   "t_s": 89.62,
+   "east": 1.79,
+   "north": -11.54,
+   "accuracy": 3.0,
+   "imuRms": 0.515209,
+   "speed": 0.061
+  },
+  {
+   "t_s": 90.648,
+   "east": 1.81,
+   "north": -11.58,
+   "accuracy": 3.0,
+   "imuRms": 0.441953,
+   "speed": 0.09
+  },
+  {
+   "t_s": 91.623,
+   "east": 1.84,
+   "north": -11.69,
+   "accuracy": 3.0,
+   "imuRms": 0.452127,
+   "speed": 0.064
+  },
+  {
+   "t_s": 92.63,
+   "east": 1.85,
+   "north": -11.7,
+   "accuracy": 3.0,
+   "imuRms": 0.449435,
+   "speed": 0.118
+  },
+  {
+   "t_s": 93.623,
+   "east": 1.86,
+   "north": -11.76,
+   "accuracy": 3.0,
+   "imuRms": 0.41765,
+   "speed": 0.058
+  },
+  {
+   "t_s": 94.619,
+   "east": 1.86,
+   "north": -11.81,
+   "accuracy": 3.0,
+   "imuRms": 0.434493,
+   "speed": 0.063
+  },
+  {
+   "t_s": 95.659,
+   "east": 1.89,
+   "north": -11.81,
+   "accuracy": 3.0,
+   "imuRms": 0.307012,
+   "speed": 0.105
+  },
+  {
+   "t_s": 96.621,
+   "east": 1.86,
+   "north": -11.84,
+   "accuracy": 3.0,
+   "imuRms": 0.388472,
+   "speed": 0.061
+  },
+  {
+   "t_s": 97.639,
+   "east": 1.89,
+   "north": -11.81,
+   "accuracy": 3.0,
+   "imuRms": 0.426517,
+   "speed": 0.079
+  },
+  {
+   "t_s": 221.881,
+   "east": 4.79,
+   "north": 6.61,
+   "accuracy": 4.4,
+   "imuRms": 0.371259,
+   "speed": 2.037
+  },
+  {
+   "t_s": 222.38,
+   "east": 5.25,
+   "north": 4.24,
+   "accuracy": 4.1,
+   "imuRms": 0.432772,
+   "speed": 1.401
+  },
+  {
+   "t_s": 223.384,
+   "east": 3.02,
+   "north": -3.78,
+   "accuracy": 3.766,
+   "imuRms": 0.504252,
+   "speed": 0.962
+  },
+  {
+   "t_s": 224.386,
+   "east": 2.35,
+   "north": -4.72,
+   "accuracy": 3.575,
+   "imuRms": 0.519655,
+   "speed": 0.738
+  },
+  {
+   "t_s": 225.385,
+   "east": 2.08,
+   "north": -4.43,
+   "accuracy": 3.46,
+   "imuRms": 0.344127,
+   "speed": 0.67
+  },
+  {
+   "t_s": 226.379,
+   "east": 1.58,
+   "north": -4.24,
+   "accuracy": 3.366,
+   "imuRms": 0.522112,
+   "speed": 0.391
+  },
+  {
+   "t_s": 227.39,
+   "east": 1.19,
+   "north": -4.1,
+   "accuracy": 2.98,
+   "imuRms": 0.497632,
+   "speed": 0.316
+  },
+  {
+   "t_s": 228.385,
+   "east": 1.06,
+   "north": -3.98,
+   "accuracy": 2.98,
+   "imuRms": 0.432073,
+   "speed": 0.0
+  },
+  {
+   "t_s": 229.624,
+   "east": 1.18,
+   "north": -3.99,
+   "accuracy": 3.077,
+   "imuRms": 0.44074,
+   "speed": 0.0
+  },
+  {
+   "t_s": 230.673,
+   "east": 1.12,
+   "north": -3.82,
+   "accuracy": 3.077,
+   "imuRms": 0.502725,
+   "speed": 0.0
+  },
+  {
+   "t_s": 231.623,
+   "east": 0.92,
+   "north": -3.39,
+   "accuracy": 3.097,
+   "imuRms": 0.541141,
+   "speed": 0.0
+  },
+  {
+   "t_s": 232.654,
+   "east": 0.79,
+   "north": -3.21,
+   "accuracy": 3.117,
+   "imuRms": 0.422994,
+   "speed": 0.0
+  },
+  {
+   "t_s": 233.625,
+   "east": 0.52,
+   "north": -2.91,
+   "accuracy": 3.097,
+   "imuRms": 0.5007,
+   "speed": 0.0
+  },
+  {
+   "t_s": 234.634,
+   "east": 0.42,
+   "north": -2.82,
+   "accuracy": 3.081,
+   "imuRms": 0.507404,
+   "speed": 0.0
+  },
+  {
+   "t_s": 235.62,
+   "east": 0.31,
+   "north": -3.36,
+   "accuracy": 3.0,
+   "imuRms": 0.448612,
+   "speed": 0.0
+  },
+  {
+   "t_s": 236.626,
+   "east": 0.35,
+   "north": -3.92,
+   "accuracy": 3.0,
+   "imuRms": 0.538608,
+   "speed": 0.0
+  },
+  {
+   "t_s": 237.662,
+   "east": 0.36,
+   "north": -4.14,
+   "accuracy": 3.0,
+   "imuRms": 0.542261,
+   "speed": 0.0
+  },
+  {
+   "t_s": 238.617,
+   "east": 0.65,
+   "north": -4.91,
+   "accuracy": 3.0,
+   "imuRms": 0.375079,
+   "speed": 0.0
+  },
+  {
+   "t_s": 362.904,
+   "east": -0.73,
+   "north": -5.44,
+   "accuracy": 3.0,
+   "imuRms": 1.209413,
+   "speed": 5.062
+  },
+  {
+   "t_s": 363.898,
+   "east": 1.01,
+   "north": -2.66,
+   "accuracy": 2.9,
+   "imuRms": 0.890276,
+   "speed": 4.471
+  },
+  {
+   "t_s": 364.908,
+   "east": 2.1,
+   "north": -1.86,
+   "accuracy": 2.866,
+   "imuRms": 1.075567,
+   "speed": 3.196
+  },
+  {
+   "t_s": 365.913,
+   "east": 1.43,
+   "north": -3.51,
+   "accuracy": 2.825,
+   "imuRms": 0.920847,
+   "speed": 1.44
+  },
+  {
+   "t_s": 366.907,
+   "east": 1.47,
+   "north": -5.41,
+   "accuracy": 2.76,
+   "imuRms": 0.872523,
+   "speed": 0.401
+  },
+  {
+   "t_s": 367.915,
+   "east": 1.63,
+   "north": -6.15,
+   "accuracy": 2.64,
+   "imuRms": 0.932612,
+   "speed": 0.211
+  },
+  {
+   "t_s": 368.906,
+   "east": 1.67,
+   "north": -6.4,
+   "accuracy": 2.918,
+   "imuRms": 1.030383,
+   "speed": 0.208
+  },
+  {
+   "t_s": 370.646,
+   "east": 1.9,
+   "north": -6.52,
+   "accuracy": 2.958,
+   "imuRms": 1.105371,
+   "speed": 0.105
+  },
+  {
+   "t_s": 371.613,
+   "east": 1.99,
+   "north": -6.91,
+   "accuracy": 3.018,
+   "imuRms": 1.051624,
+   "speed": 0.059
+  },
+  {
+   "t_s": 372.622,
+   "east": 1.94,
+   "north": -6.93,
+   "accuracy": 3.098,
+   "imuRms": 1.18101,
+   "speed": 0.065
+  },
+  {
+   "t_s": 373.67,
+   "east": 2.06,
+   "north": -7.21,
+   "accuracy": 3.17,
+   "imuRms": 1.295022,
+   "speed": 0.105
+  },
+  {
+   "t_s": 374.607,
+   "east": 2.19,
+   "north": -7.59,
+   "accuracy": 3.0,
+   "imuRms": 1.253483,
+   "speed": 0.062
+  },
+  {
+   "t_s": 375.364,
+   "east": 2.25,
+   "north": -7.88,
+   "accuracy": 3.0,
+   "imuRms": 1.331047,
+   "speed": 0.065
+  },
+  {
+   "t_s": 376.383,
+   "east": 2.44,
+   "north": -8.26,
+   "accuracy": 3.0,
+   "imuRms": 1.180763,
+   "speed": 0.012
+  },
+  {
+   "t_s": 377.5,
+   "east": 2.44,
+   "north": -8.91,
+   "accuracy": 3.0,
+   "imuRms": 1.345595,
+   "speed": 0.059
+  },
+  {
+   "t_s": 378.383,
+   "east": 2.35,
+   "north": -9.39,
+   "accuracy": 3.0,
+   "imuRms": 1.231789,
+   "speed": 0.064
+  },
+  {
+   "t_s": 378.946,
+   "east": 2.02,
+   "north": -10.02,
+   "accuracy": 3.0,
+   "imuRms": 1.175142,
+   "speed": 0.016
+  },
+  {
+   "t_s": 379.624,
+   "east": 1.84,
+   "north": -10.32,
+   "accuracy": 3.0,
+   "imuRms": 1.03969,
+   "speed": 0.046
+  },
+  {
+   "t_s": 380.659,
+   "east": 1.82,
+   "north": -10.37,
+   "accuracy": 3.0,
+   "imuRms": 1.185227,
+   "speed": 0.063
+  },
+  {
+   "t_s": 381.383,
+   "east": 1.69,
+   "north": -10.55,
+   "accuracy": 3.0,
+   "imuRms": 1.404305,
+   "speed": 0.057
+  },
+  {
+   "t_s": 382.64,
+   "east": 1.52,
+   "north": -10.75,
+   "accuracy": 3.0,
+   "imuRms": 1.353475,
+   "speed": 0.067
+  },
+  {
+   "t_s": 383.621,
+   "east": 1.22,
+   "north": -10.94,
+   "accuracy": 3.0,
+   "imuRms": 1.455539,
+   "speed": 0.057
+  },
+  {
+   "t_s": 384.621,
+   "east": 1.26,
+   "north": -11.15,
+   "accuracy": 3.0,
+   "imuRms": 0.996847,
+   "speed": 0.049
+  },
+  {
+   "t_s": 385.668,
+   "east": 1.22,
+   "north": -11.18,
+   "accuracy": 3.0,
+   "imuRms": 1.220929,
+   "speed": 0.102
+  },
+  {
+   "t_s": 386.616,
+   "east": 1.27,
+   "north": -11.51,
+   "accuracy": 3.0,
+   "imuRms": 1.145924,
+   "speed": 0.052
+  },
+  {
+   "t_s": 387.648,
+   "east": 1.3,
+   "north": -11.57,
+   "accuracy": 3.0,
+   "imuRms": 1.067665,
+   "speed": 0.073
+  },
+  {
+   "t_s": 388.624,
+   "east": 1.4,
+   "north": -12.28,
+   "accuracy": 3.0,
+   "imuRms": 1.267859,
+   "speed": 0.078
+  },
+  {
+   "t_s": 389.206,
+   "east": 1.38,
+   "north": -12.34,
+   "accuracy": 3.0,
+   "imuRms": 1.027071,
+   "speed": 0.068
+  },
+  {
+   "t_s": 390.206,
+   "east": 1.48,
+   "north": -12.79,
+   "accuracy": 3.0,
+   "imuRms": 1.229699,
+   "speed": 0.013
+  },
+  {
+   "t_s": 390.677,
+   "east": 1.5,
+   "north": -12.89,
+   "accuracy": 3.0,
+   "imuRms": 1.335629,
+   "speed": 0.068
+  },
+  {
+   "t_s": 391.361,
+   "east": 1.64,
+   "north": -13.23,
+   "accuracy": 3.0,
+   "imuRms": 1.051832,
+   "speed": 0.02
+  },
+  {
+   "t_s": 392.322,
+   "east": 1.73,
+   "north": -13.54,
+   "accuracy": 3.0,
+   "imuRms": 1.384476,
+   "speed": 0.057
+  },
+  {
+   "t_s": 393.342,
+   "east": 1.75,
+   "north": -13.72,
+   "accuracy": 3.0,
+   "imuRms": 1.181211,
+   "speed": 0.067
+  },
+  {
+   "t_s": 394.637,
+   "east": 1.78,
+   "north": -13.88,
+   "accuracy": 3.0,
+   "imuRms": 1.36248,
+   "speed": 0.062
+  },
+  {
+   "t_s": 517.427,
+   "east": -7.35,
+   "north": 2.53,
+   "accuracy": 5.1,
+   "imuRms": 0.88623,
+   "speed": 1.839
+  },
+  {
+   "t_s": 517.923,
+   "east": -7.42,
+   "north": 1.58,
+   "accuracy": 4.85,
+   "imuRms": 1.332955,
+   "speed": 1.353
+  },
+  {
+   "t_s": 518.932,
+   "east": -4.65,
+   "north": -3.12,
+   "accuracy": 4.333,
+   "imuRms": 0.800005,
+   "speed": 0.656
+  },
+  {
+   "t_s": 519.932,
+   "east": -3.09,
+   "north": -6.41,
+   "accuracy": 3.975,
+   "imuRms": 1.148389,
+   "speed": 0.194
+  },
+  {
+   "t_s": 520.933,
+   "east": -2.21,
+   "north": -8.53,
+   "accuracy": 3.72,
+   "imuRms": 1.424508,
+   "speed": 0.081
+  },
+  {
+   "t_s": 521.931,
+   "east": -1.9,
+   "north": -9.35,
+   "accuracy": 3.533,
+   "imuRms": 0.653857,
+   "speed": 0.032
+  },
+  {
+   "t_s": 522.928,
+   "east": -1.54,
+   "north": -10.28,
+   "accuracy": 2.82,
+   "imuRms": 0.695345,
+   "speed": 0.061
+  },
+  {
+   "t_s": 524.623,
+   "east": -1.42,
+   "north": -10.51,
+   "accuracy": 3.114,
+   "imuRms": 0.647718,
+   "speed": 0.716
+  },
+  {
+   "t_s": 525.671,
+   "east": -1.19,
+   "north": -10.75,
+   "accuracy": 3.134,
+   "imuRms": 0.753811,
+   "speed": 0.152
+  },
+  {
+   "t_s": 526.615,
+   "east": -0.21,
+   "north": -11.87,
+   "accuracy": 3.194,
+   "imuRms": 0.750402,
+   "speed": 0.064
+  },
+  {
+   "t_s": 527.65,
+   "east": 0.03,
+   "north": -12.15,
+   "accuracy": 3.274,
+   "imuRms": 0.654558,
+   "speed": 0.071
+  },
+  {
+   "t_s": 528.621,
+   "east": 0.87,
+   "north": -12.89,
+   "accuracy": 3.354,
+   "imuRms": 0.499286,
+   "speed": 0.075
+  },
+  {
+   "t_s": 529.632,
+   "east": 1.09,
+   "north": -13.06,
+   "accuracy": 3.0,
+   "imuRms": 0.489372,
+   "speed": 0.109
+  },
+  {
+   "t_s": 530.68,
+   "east": 1.63,
+   "north": -13.34,
+   "accuracy": 3.0,
+   "imuRms": 0.577999,
+   "speed": 0.082
+  },
+  {
+   "t_s": 531.617,
+   "east": 2.23,
+   "north": -13.66,
+   "accuracy": 3.0,
+   "imuRms": 0.517871,
+   "speed": 0.071
+  },
+  {
+   "t_s": 532.66,
+   "east": 2.36,
+   "north": -13.74,
+   "accuracy": 3.0,
+   "imuRms": 0.665244,
+   "speed": 0.074
+  },
+  {
+   "t_s": 533.62,
+   "east": 2.34,
+   "north": -13.78,
+   "accuracy": 3.0,
+   "imuRms": 0.708023,
+   "speed": 0.061
+  },
+  {
+   "t_s": 534.639,
+   "east": 2.38,
+   "north": -13.85,
+   "accuracy": 3.0,
+   "imuRms": 0.515114,
+   "speed": 0.088
+  },
+  {
+   "t_s": 535.689,
+   "east": 2.23,
+   "north": -13.76,
+   "accuracy": 3.0,
+   "imuRms": 0.550456,
+   "speed": 0.084
+  },
+  {
+   "t_s": 536.621,
+   "east": 2.02,
+   "north": -13.64,
+   "accuracy": 3.0,
+   "imuRms": 0.563199,
+   "speed": 0.114
+  },
+  {
+   "t_s": 537.669,
+   "east": 1.92,
+   "north": -13.49,
+   "accuracy": 3.0,
+   "imuRms": 0.451988,
+   "speed": 0.078
+  },
+  {
+   "t_s": 538.627,
+   "east": 1.75,
+   "north": -13.23,
+   "accuracy": 3.0,
+   "imuRms": 0.567193,
+   "speed": 0.07
+  },
+  {
+   "t_s": 539.649,
+   "east": 1.74,
+   "north": -13.15,
+   "accuracy": 3.0,
+   "imuRms": 0.58354,
+   "speed": 0.0
+  },
+  {
+   "t_s": 540.618,
+   "east": 1.58,
+   "north": -12.89,
+   "accuracy": 3.0,
+   "imuRms": 0.593743,
+   "speed": 0.0
+  },
+  {
+   "t_s": 541.628,
+   "east": 1.57,
+   "north": -12.84,
+   "accuracy": 3.0,
+   "imuRms": 0.562456,
+   "speed": 0.0
+  },
+  {
+   "t_s": 542.678,
+   "east": 1.53,
+   "north": -12.75,
+   "accuracy": 3.0,
+   "imuRms": 0.573121,
+   "speed": 0.0
+  },
+  {
+   "t_s": 543.62,
+   "east": 1.28,
+   "north": -12.48,
+   "accuracy": 3.0,
+   "imuRms": 0.571077,
+   "speed": 0.0
+  },
+  {
+   "t_s": 544.658,
+   "east": 1.22,
+   "north": -12.4,
+   "accuracy": 3.0,
+   "imuRms": 0.33373,
+   "speed": 0.0
+  },
+  {
+   "t_s": 545.615,
+   "east": 0.98,
+   "north": -12.09,
+   "accuracy": 3.0,
+   "imuRms": 0.614696,
+   "speed": 0.0
+  },
+  {
+   "t_s": 546.638,
+   "east": 0.88,
+   "north": -11.97,
+   "accuracy": 3.0,
+   "imuRms": 0.502826,
+   "speed": 0.0
+  },
+  {
+   "t_s": 547.686,
+   "east": 0.75,
+   "north": -11.77,
+   "accuracy": 3.0,
+   "imuRms": 0.379708,
+   "speed": 0.0
+  },
+  {
+   "t_s": 548.618,
+   "east": 0.61,
+   "north": -11.56,
+   "accuracy": 3.0,
+   "imuRms": 0.484017,
+   "speed": 0.0
+  },
+  {
+   "t_s": 549.667,
+   "east": 0.46,
+   "north": -11.36,
+   "accuracy": 3.0,
+   "imuRms": 0.468361,
+   "speed": 0.0
+  },
+  {
+   "t_s": 550.622,
+   "east": 0.33,
+   "north": -11.14,
+   "accuracy": 3.0,
+   "imuRms": 0.520531,
+   "speed": 0.0
+  },
+  {
+   "t_s": 551.647,
+   "east": 0.28,
+   "north": -11.04,
+   "accuracy": 3.0,
+   "imuRms": 0.5453,
+   "speed": 0.0
+  },
+  {
+   "t_s": 552.695,
+   "east": 0.24,
+   "north": -10.95,
+   "accuracy": 3.0,
+   "imuRms": 0.526386,
+   "speed": 0.0
+  },
+  {
+   "t_s": 553.627,
+   "east": 0.21,
+   "north": -10.87,
+   "accuracy": 3.0,
+   "imuRms": 0.573083,
+   "speed": 0.0
+  },
+  {
+   "t_s": 554.675,
+   "east": 0.17,
+   "north": -10.8,
+   "accuracy": 3.0,
+   "imuRms": 0.554493,
+   "speed": 0.0
+  },
+  {
+   "t_s": 555.62,
+   "east": 0.12,
+   "north": -10.75,
+   "accuracy": 3.0,
+   "imuRms": 0.626792,
+   "speed": 0.0
+  },
+  {
+   "t_s": 556.656,
+   "east": 0.1,
+   "north": -10.7,
+   "accuracy": 3.0,
+   "imuRms": 0.579016,
+   "speed": 0.0
+  },
+  {
+   "t_s": 557.621,
+   "east": 0.07,
+   "north": -10.68,
+   "accuracy": 3.0,
+   "imuRms": 0.486538,
+   "speed": 0.0
+  },
+  {
+   "t_s": 558.636,
+   "east": 0.03,
+   "north": -10.64,
+   "accuracy": 3.0,
+   "imuRms": 0.57493,
+   "speed": 0.0
+  },
+  {
+   "t_s": 559.625,
+   "east": 0.01,
+   "north": -10.61,
+   "accuracy": 3.0,
+   "imuRms": 0.610474,
+   "speed": 0.0
+  },
+  {
+   "t_s": 560.619,
+   "east": 0.0,
+   "north": -10.58,
+   "accuracy": 3.0,
+   "imuRms": 0.663302,
+   "speed": 0.0
+  },
+  {
+   "t_s": 561.664,
+   "east": -0.02,
+   "north": -10.55,
+   "accuracy": 3.0,
+   "imuRms": 0.652491,
+   "speed": 0.0
+  },
+  {
+   "t_s": 562.615,
+   "east": -0.02,
+   "north": -10.52,
+   "accuracy": 3.0,
+   "imuRms": 0.600627,
+   "speed": 0.0
+  },
+  {
+   "t_s": 563.644,
+   "east": -0.04,
+   "north": -10.5,
+   "accuracy": 3.0,
+   "imuRms": 0.483168,
+   "speed": 0.0
+  },
+  {
+   "t_s": 564.621,
+   "east": -0.06,
+   "north": -10.49,
+   "accuracy": 3.0,
+   "imuRms": 0.616005,
+   "speed": 0.0
+  },
+  {
+   "t_s": 565.627,
+   "east": -0.06,
+   "north": -10.48,
+   "accuracy": 3.0,
+   "imuRms": 0.702123,
+   "speed": 0.0
+  },
+  {
+   "t_s": 566.62,
+   "east": -0.06,
+   "north": -10.47,
+   "accuracy": 3.0,
+   "imuRms": 0.678267,
+   "speed": 0.0
+  },
+  {
+   "t_s": 567.623,
+   "east": -0.06,
+   "north": -10.46,
+   "accuracy": 3.0,
+   "imuRms": 1.166875,
+   "speed": 0.0
+  },
+  {
+   "t_s": 568.652,
+   "east": -0.08,
+   "north": -10.42,
+   "accuracy": 3.0,
+   "imuRms": 0.729885,
+   "speed": 0.0
+  },
+  {
+   "t_s": 569.619,
+   "east": -0.07,
+   "north": -10.44,
+   "accuracy": 3.0,
+   "imuRms": 0.487962,
+   "speed": 0.0
+  },
+  {
+   "t_s": 691.418,
+   "east": -9.36,
+   "north": 10.87,
+   "accuracy": 3.8,
+   "imuRms": 0.345124,
+   "speed": 0.311
+  },
+  {
+   "t_s": 691.916,
+   "east": -9.05,
+   "north": 10.89,
+   "accuracy": 3.55,
+   "imuRms": 0.618727,
+   "speed": 0.322
+  },
+  {
+   "t_s": 692.423,
+   "east": -9.15,
+   "north": 11.05,
+   "accuracy": 3.466,
+   "imuRms": 0.646663,
+   "speed": 0.071
+  },
+  {
+   "t_s": 692.923,
+   "east": -9.18,
+   "north": 11.34,
+   "accuracy": 3.375,
+   "imuRms": 0.540568,
+   "speed": 0.037
+  },
+  {
+   "t_s": 693.926,
+   "east": -9.18,
+   "north": 11.41,
+   "accuracy": 3.32,
+   "imuRms": 0.778688,
+   "speed": 0.047
+  },
+  {
+   "t_s": 694.926,
+   "east": -9.65,
+   "north": 12.05,
+   "accuracy": 3.216,
+   "imuRms": 0.73609,
+   "speed": 0.099
+  },
+  {
+   "t_s": 695.923,
+   "east": -9.73,
+   "north": 12.45,
+   "accuracy": 3.128,
+   "imuRms": 0.775584,
+   "speed": 0.077
+  },
+  {
+   "t_s": 696.928,
+   "east": -8.81,
+   "north": 11.26,
+   "accuracy": 2.866,
+   "imuRms": 0.665492,
+   "speed": 0.092
+  },
+  {
+   "t_s": 697.941,
+   "east": -8.72,
+   "north": 11.14,
+   "accuracy": 3.032,
+   "imuRms": 0.651547,
+   "speed": 0.0
+  },
+  {
+   "t_s": 698.941,
+   "east": -8.49,
+   "north": 10.84,
+   "accuracy": 2.999,
+   "imuRms": 0.672635,
+   "speed": 0.0
+  },
+  {
+   "t_s": 700.686,
+   "east": -8.23,
+   "north": 10.47,
+   "accuracy": 3.059,
+   "imuRms": 0.73923,
+   "speed": 0.0
+  },
+  {
+   "t_s": 701.624,
+   "east": -7.49,
+   "north": 9.3,
+   "accuracy": 3.139,
+   "imuRms": 0.649737,
+   "speed": 0.0
+  },
+  {
+   "t_s": 702.666,
+   "east": -7.3,
+   "north": 8.92,
+   "accuracy": 3.259,
+   "imuRms": 0.677393,
+   "speed": 0.0
+  },
+  {
+   "t_s": 703.618,
+   "east": -6.57,
+   "north": 7.34,
+   "accuracy": 3.0,
+   "imuRms": 0.881104,
+   "speed": 0.0
+  },
+  {
+   "t_s": 704.645,
+   "east": -6.28,
+   "north": 6.84,
+   "accuracy": 3.0,
+   "imuRms": 0.605332,
+   "speed": 0.0
+  },
+  {
+   "t_s": 705.614,
+   "east": -6.21,
+   "north": 5.64,
+   "accuracy": 3.0,
+   "imuRms": 0.575222,
+   "speed": 0.0
+  },
+  {
+   "t_s": 706.627,
+   "east": -6.12,
+   "north": 5.32,
+   "accuracy": 3.0,
+   "imuRms": 0.488416,
+   "speed": 0.0
+  },
+  {
+   "t_s": 707.675,
+   "east": -5.93,
+   "north": 5.11,
+   "accuracy": 3.0,
+   "imuRms": 0.63355,
+   "speed": 0.0
+  },
+  {
+   "t_s": 708.621,
+   "east": -5.87,
+   "north": 5.04,
+   "accuracy": 3.0,
+   "imuRms": 0.541108,
+   "speed": 0.0
+  },
+  {
+   "t_s": 709.655,
+   "east": -5.79,
+   "north": 5.0,
+   "accuracy": 3.0,
+   "imuRms": 0.690138,
+   "speed": 0.0
+  },
+  {
+   "t_s": 710.703,
+   "east": -5.69,
+   "north": 4.98,
+   "accuracy": 3.0,
+   "imuRms": 0.627341,
+   "speed": 0.0
+  },
+  {
+   "t_s": 711.635,
+   "east": -5.64,
+   "north": 4.96,
+   "accuracy": 3.0,
+   "imuRms": 0.687357,
+   "speed": 0.0
+  },
+  {
+   "t_s": 712.684,
+   "east": -3.49,
+   "north": -2.03,
+   "accuracy": 3.101,
+   "imuRms": 0.73325,
+   "speed": 0.0
+  },
+  {
+   "t_s": 713.622,
+   "east": -2.83,
+   "north": -3.99,
+   "accuracy": 3.101,
+   "imuRms": 0.61792,
+   "speed": 0.0
+  },
+  {
+   "t_s": 714.664,
+   "east": -2.68,
+   "north": -4.53,
+   "accuracy": 3.084,
+   "imuRms": 0.492361,
+   "speed": 0.0
+  },
+  {
+   "t_s": 715.625,
+   "east": -2.59,
+   "north": -4.74,
+   "accuracy": 3.084,
+   "imuRms": 0.758942,
+   "speed": 0.0
+  },
+  {
+   "t_s": 716.644,
+   "east": -2.57,
+   "north": -4.81,
+   "accuracy": 3.101,
+   "imuRms": 0.716454,
+   "speed": 0.0
+  },
+  {
+   "t_s": 717.624,
+   "east": -2.47,
+   "north": -4.93,
+   "accuracy": 3.084,
+   "imuRms": 0.538857,
+   "speed": 0.0
+  },
+  {
+   "t_s": 718.624,
+   "east": -2.45,
+   "north": -4.99,
+   "accuracy": 3.0,
+   "imuRms": 0.651227,
+   "speed": 0.0
+  },
+  {
+   "t_s": 719.673,
+   "east": -2.35,
+   "north": -5.05,
+   "accuracy": 3.0,
+   "imuRms": 0.676269,
+   "speed": 0.0
+  },
+  {
+   "t_s": 720.617,
+   "east": -2.22,
+   "north": -5.03,
+   "accuracy": 3.0,
+   "imuRms": 0.685041,
+   "speed": 0.0
+  },
+  {
+   "t_s": 721.653,
+   "east": -2.16,
+   "north": -5.02,
+   "accuracy": 3.0,
+   "imuRms": 0.630051,
+   "speed": 0.0
+  },
+  {
+   "t_s": 722.623,
+   "east": -2.08,
+   "north": -4.9,
+   "accuracy": 3.0,
+   "imuRms": 0.712155,
+   "speed": 0.0
+  },
+  {
+   "t_s": 723.632,
+   "east": -2.05,
+   "north": -4.86,
+   "accuracy": 3.0,
+   "imuRms": 0.542566,
+   "speed": 0.0
+  },
+  {
+   "t_s": 724.681,
+   "east": -2.0,
+   "north": -4.78,
+   "accuracy": 3.0,
+   "imuRms": 0.623471,
+   "speed": 0.0
+  },
+  {
+   "t_s": 725.621,
+   "east": -1.94,
+   "north": -4.54,
+   "accuracy": 3.0,
+   "imuRms": 0.716546,
+   "speed": 0.0
+  },
+  {
+   "t_s": 726.66,
+   "east": -1.91,
+   "north": -4.45,
+   "accuracy": 3.0,
+   "imuRms": 0.657893,
+   "speed": 0.0
+  },
+  {
+   "t_s": 727.631,
+   "east": -1.86,
+   "north": -4.26,
+   "accuracy": 3.0,
+   "imuRms": 0.568247,
+   "speed": 0.0
+  },
+  {
+   "t_s": 728.641,
+   "east": -1.83,
+   "north": -4.19,
+   "accuracy": 3.0,
+   "imuRms": 0.632529,
+   "speed": 0.0
+  },
+  {
+   "t_s": 729.624,
+   "east": -1.82,
+   "north": -4.05,
+   "accuracy": 3.0,
+   "imuRms": 0.660228,
+   "speed": 0.0
+  },
+  {
+   "t_s": 730.623,
+   "east": -1.82,
+   "north": -3.95,
+   "accuracy": 3.0,
+   "imuRms": 0.640158,
+   "speed": 0.0
+  },
+  {
+   "t_s": 731.669,
+   "east": -1.8,
+   "north": -3.89,
+   "accuracy": 3.0,
+   "imuRms": 0.63377,
+   "speed": 0.0
+  },
+  {
+   "t_s": 732.628,
+   "east": -1.79,
+   "north": -3.8,
+   "accuracy": 3.0,
+   "imuRms": 0.54942,
+   "speed": 0.0
+  },
+  {
+   "t_s": 733.65,
+   "east": -1.76,
+   "north": -3.73,
+   "accuracy": 3.0,
+   "imuRms": 0.522469,
+   "speed": 0.0
+  },
+  {
+   "t_s": 734.626,
+   "east": -1.74,
+   "north": -3.66,
+   "accuracy": 3.0,
+   "imuRms": 0.50443,
+   "speed": 0.0
+  },
+  {
+   "t_s": 735.629,
+   "east": -1.72,
+   "north": -3.61,
+   "accuracy": 3.0,
+   "imuRms": 0.576201,
+   "speed": 0.0
+  },
+  {
+   "t_s": 736.679,
+   "east": -1.7,
+   "north": -3.56,
+   "accuracy": 3.0,
+   "imuRms": 0.629014,
+   "speed": 0.0
+  },
+  {
+   "t_s": 737.625,
+   "east": -1.69,
+   "north": -3.53,
+   "accuracy": 3.0,
+   "imuRms": 0.712226,
+   "speed": 0.0
+  },
+  {
+   "t_s": 738.659,
+   "east": -1.67,
+   "north": -3.5,
+   "accuracy": 3.0,
+   "imuRms": 0.697036,
+   "speed": 0.0
+  },
+  {
+   "t_s": 739.634,
+   "east": -1.65,
+   "north": -3.47,
+   "accuracy": 3.0,
+   "imuRms": 0.489777,
+   "speed": 0.0
+  },
+  {
+   "t_s": 740.638,
+   "east": -1.63,
+   "north": -3.42,
+   "accuracy": 3.0,
+   "imuRms": 0.500347,
+   "speed": 0.0
+  },
+  {
+   "t_s": 741.686,
+   "east": -1.62,
+   "north": -3.39,
+   "accuracy": 3.0,
+   "imuRms": 0.517172,
+   "speed": 0.0
+  },
+  {
+   "t_s": 742.623,
+   "east": -1.62,
+   "north": -3.37,
+   "accuracy": 3.0,
+   "imuRms": 0.677735,
+   "speed": 0.0
+  },
+  {
+   "t_s": 743.668,
+   "east": -1.6,
+   "north": -3.33,
+   "accuracy": 3.0,
+   "imuRms": 0.578995,
+   "speed": 0.0
+  },
+  {
+   "t_s": 744.627,
+   "east": -1.59,
+   "north": -3.32,
+   "accuracy": 3.0,
+   "imuRms": 0.71639,
+   "speed": 0.0
+  },
+  {
+   "t_s": 745.648,
+   "east": -1.57,
+   "north": -3.3,
+   "accuracy": 3.0,
+   "imuRms": 0.683895,
+   "speed": 0.0
+  },
+  {
+   "t_s": 746.626,
+   "east": -1.57,
+   "north": -3.29,
+   "accuracy": 3.0,
+   "imuRms": 0.612592,
+   "speed": 0.0
+  },
+  {
+   "t_s": 747.628,
+   "east": -1.56,
+   "north": -3.25,
+   "accuracy": 3.0,
+   "imuRms": 0.6773,
+   "speed": 0.0
+  },
+  {
+   "t_s": 748.614,
+   "east": -1.56,
+   "north": -3.25,
+   "accuracy": 3.0,
+   "imuRms": 0.63361,
+   "speed": 0.0
+  },
+  {
+   "t_s": 749.627,
+   "east": -1.54,
+   "north": -3.24,
+   "accuracy": 3.0,
+   "imuRms": 0.812323,
+   "speed": 0.0
+  },
+  {
+   "t_s": 750.657,
+   "east": -1.53,
+   "north": -3.21,
+   "accuracy": 3.0,
+   "imuRms": 0.629655,
+   "speed": 0.0
+  },
+  {
+   "t_s": 751.616,
+   "east": -1.52,
+   "north": -3.23,
+   "accuracy": 3.0,
+   "imuRms": 0.658064,
+   "speed": 0.0
+  },
+  {
+   "t_s": 752.637,
+   "east": -1.5,
+   "north": -3.2,
+   "accuracy": 3.0,
+   "imuRms": 0.658102,
+   "speed": 0.0
+  },
+  {
+   "t_s": 753.685,
+   "east": -1.49,
+   "north": -3.17,
+   "accuracy": 3.0,
+   "imuRms": 0.660825,
+   "speed": 0.0
+  },
+  {
+   "t_s": 821.401,
+   "east": 0.01,
+   "north": -7.11,
+   "accuracy": 4.1,
+   "imuRms": 0.563447,
+   "speed": 0.028
+  },
+  {
+   "t_s": 822.402,
+   "east": -0.46,
+   "north": -5.52,
+   "accuracy": 3.9,
+   "imuRms": 5.347636,
+   "speed": 0.413
+  },
+  {
+   "t_s": 823.404,
+   "east": -1.52,
+   "north": -7.67,
+   "accuracy": 3.566,
+   "imuRms": 5.192249,
+   "speed": 0.296
+  },
+  {
+   "t_s": 824.406,
+   "east": -2.45,
+   "north": -7.34,
+   "accuracy": 3.3,
+   "imuRms": 2.492484,
+   "speed": 0.115
+  },
+  {
+   "t_s": 825.399,
+   "east": -2.71,
+   "north": -6.35,
+   "accuracy": 3.12,
+   "imuRms": 2.824369,
+   "speed": 0.484
+  },
+  {
+   "t_s": 826.403,
+   "east": -2.94,
+   "north": -5.04,
+   "accuracy": 2.78,
+   "imuRms": 2.787567,
+   "speed": 0.155
+  },
+  {
+   "t_s": 827.399,
+   "east": -2.85,
+   "north": -4.48,
+   "accuracy": 2.716,
+   "imuRms": 2.306426,
+   "speed": 0.287
+  },
+  {
+   "t_s": 828.184,
+   "east": -2.32,
+   "north": -4.45,
+   "accuracy": 3.003,
+   "imuRms": 2.693665,
+   "speed": 1.097
+  },
+  {
+   "t_s": 828.767,
+   "east": -2.69,
+   "north": -4.01,
+   "accuracy": 3.015,
+   "imuRms": 2.471591,
+   "speed": 0.912
+  },
+  {
+   "t_s": 829.271,
+   "east": -2.71,
+   "north": -3.71,
+   "accuracy": 3.025,
+   "imuRms": 2.847565,
+   "speed": 0.848
+  },
+  {
+   "t_s": 829.912,
+   "east": -4.89,
+   "north": 17.03,
+   "accuracy": 3.296,
+   "imuRms": 2.41579,
+   "speed": 1.258
+  },
+  {
+   "t_s": 830.615,
+   "east": -6.94,
+   "north": 32.87,
+   "accuracy": 3.493,
+   "imuRms": 2.520385,
+   "speed": 1.35
+  },
+  {
+   "t_s": 831.067,
+   "east": -7.43,
+   "north": 35.89,
+   "accuracy": 3.475,
+   "imuRms": 2.711401,
+   "speed": 1.232
+  },
+  {
+   "t_s": 831.625,
+   "east": -7.79,
+   "north": 38.01,
+   "accuracy": 3.572,
+   "imuRms": 2.379386,
+   "speed": 1.101
+  },
+  {
+   "t_s": 832.232,
+   "east": -8.14,
+   "north": 39.38,
+   "accuracy": 3.531,
+   "imuRms": 2.568314,
+   "speed": 1.141
+  },
+  {
+   "t_s": 833.271,
+   "east": -8.62,
+   "north": 41.1,
+   "accuracy": 3.401,
+   "imuRms": 2.571737,
+   "speed": 1.257
+  },
+  {
+   "t_s": 834.503,
+   "east": -8.43,
+   "north": 42.1,
+   "accuracy": 3.43,
+   "imuRms": 2.745018,
+   "speed": 1.198
+  },
+  {
+   "t_s": 835.484,
+   "east": -8.32,
+   "north": 43.09,
+   "accuracy": 3.231,
+   "imuRms": 2.36711,
+   "speed": 1.596
+  },
+  {
+   "t_s": 836.125,
+   "east": -8.13,
+   "north": 44.42,
+   "accuracy": 3.465,
+   "imuRms": 2.944483,
+   "speed": 1.678
+  },
+  {
+   "t_s": 836.688,
+   "east": -7.87,
+   "north": 45.07,
+   "accuracy": 3.6,
+   "imuRms": 2.352696,
+   "speed": 1.416
+  },
+  {
+   "t_s": 837.309,
+   "east": -8.15,
+   "north": 36.1,
+   "accuracy": 3.741,
+   "imuRms": 2.32232,
+   "speed": 2.018
+  },
+  {
+   "t_s": 838.008,
+   "east": -7.6,
+   "north": 29.98,
+   "accuracy": 3.949,
+   "imuRms": 2.457553,
+   "speed": 1.267
+  },
+  {
+   "t_s": 838.624,
+   "east": -7.0,
+   "north": 26.59,
+   "accuracy": 4.048,
+   "imuRms": 2.365039,
+   "speed": 1.339
+  },
+  {
+   "t_s": 839.609,
+   "east": -5.99,
+   "north": 24.22,
+   "accuracy": 3.953,
+   "imuRms": 2.440144,
+   "speed": 1.207
+  },
+  {
+   "t_s": 840.172,
+   "east": -5.67,
+   "north": 22.87,
+   "accuracy": 3.865,
+   "imuRms": 2.622224,
+   "speed": 1.139
+  },
+  {
+   "t_s": 840.624,
+   "east": -5.46,
+   "north": 21.53,
+   "accuracy": 3.741,
+   "imuRms": 2.264491,
+   "speed": 0.972
+  },
+  {
+   "t_s": 841.464,
+   "east": -5.32,
+   "north": 20.1,
+   "accuracy": 3.545,
+   "imuRms": 2.830629,
+   "speed": 0.977
+  },
+  {
+   "t_s": 842.551,
+   "east": -5.06,
+   "north": 18.43,
+   "accuracy": 3.241,
+   "imuRms": 2.467495,
+   "speed": 1.115
+  },
+  {
+   "t_s": 843.104,
+   "east": -4.97,
+   "north": 17.53,
+   "accuracy": 3.086,
+   "imuRms": 2.608014,
+   "speed": 1.22
+  },
+  {
+   "t_s": 843.618,
+   "east": -4.85,
+   "north": 16.8,
+   "accuracy": 3.033,
+   "imuRms": 2.760116,
+   "speed": 1.182
+  },
+  {
+   "t_s": 844.288,
+   "east": -4.74,
+   "north": 15.88,
+   "accuracy": 3.109,
+   "imuRms": 2.734233,
+   "speed": 1.183
+  },
+  {
+   "t_s": 844.89,
+   "east": -4.69,
+   "north": 15.09,
+   "accuracy": 3.237,
+   "imuRms": 2.871981,
+   "speed": 1.101
+  },
+  {
+   "t_s": 845.57,
+   "east": -4.57,
+   "north": 14.25,
+   "accuracy": 3.334,
+   "imuRms": 2.479007,
+   "speed": 1.077
+  },
+  {
+   "t_s": 846.152,
+   "east": -2.89,
+   "north": 6.71,
+   "accuracy": 3.301,
+   "imuRms": 2.868423,
+   "speed": 1.386
+  },
+  {
+   "t_s": 846.666,
+   "east": -2.25,
+   "north": 5.47,
+   "accuracy": 3.41,
+   "imuRms": 2.514731,
+   "speed": 1.069
+  },
+  {
+   "t_s": 847.288,
+   "east": -2.02,
+   "north": 4.43,
+   "accuracy": 3.41,
+   "imuRms": 2.503887,
+   "speed": 0.766
+  },
+  {
+   "t_s": 847.744,
+   "east": -2.04,
+   "north": 3.11,
+   "accuracy": 3.41,
+   "imuRms": 2.756617,
+   "speed": 0.83
+  },
+  {
+   "t_s": 848.404,
+   "east": -1.91,
+   "north": 2.55,
+   "accuracy": 3.402,
+   "imuRms": 2.78953,
+   "speed": 0.838
+  },
+  {
+   "t_s": 848.967,
+   "east": -1.87,
+   "north": 1.8,
+   "accuracy": 3.347,
+   "imuRms": 2.514414,
+   "speed": 0.796
+  },
+  {
+   "t_s": 849.549,
+   "east": -1.69,
+   "north": 1.47,
+   "accuracy": 3.335,
+   "imuRms": 2.762128,
+   "speed": 0.94
+  }
+ ],
+ "events": [
+  {
+   "t_s": -4.487,
+   "type": "start"
+  },
+  {
+   "t_s": -4.345,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 100
+  },
+  {
+   "t_s": -4.304,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 89
+  },
+  {
+   "t_s": 2.661,
+   "type": "motion",
+   "state": "moving",
+   "activity": "walking",
+   "activityConfidence": 89
+  },
+  {
+   "t_s": 2.675,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 9.621,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 17.312,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 25.304,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 96
+  },
+  {
+   "t_s": 32.344,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 98
+  },
+  {
+   "t_s": 40.327,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 96
+  },
+  {
+   "t_s": 47.417,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 96
+  },
+  {
+   "t_s": 55.355,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 62.363,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 70.311,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 98
+  },
+  {
+   "t_s": 77.415,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 88.706,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 96.667,
+   "type": "motion",
+   "state": "moving",
+   "activity": "walking",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 96.671,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 97.71,
+   "type": "motion",
+   "state": "still",
+   "activity": "still",
+   "activityConfidence": 98
+  },
+  {
+   "t_s": 217.741,
+   "type": "stillProbe"
+  },
+  {
+   "t_s": 223.489,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 96
+  },
+  {
+   "t_s": 229.167,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 237.144,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 100
+  },
+  {
+   "t_s": 238.721,
+   "type": "motion",
+   "state": "still",
+   "activity": "still",
+   "activityConfidence": 100
+  },
+  {
+   "t_s": 309.195,
+   "type": "motion",
+   "state": "still",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 328.655,
+   "type": "motion",
+   "state": "still",
+   "activity": "still",
+   "activityConfidence": 99
+  },
+  {
+   "t_s": 358.739,
+   "type": "stillProbe"
+  },
+  {
+   "t_s": 365.014,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 62
+  },
+  {
+   "t_s": 514.769,
+   "type": "stillProbe"
+  },
+  {
+   "t_s": 526.159,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 566.661,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 569.742,
+   "type": "motion",
+   "state": "still",
+   "activity": "still",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 689.767,
+   "type": "stillProbe"
+  },
+  {
+   "t_s": 692.532,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 97
+  },
+  {
+   "t_s": 701.18,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 723.812,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 723.816,
+   "type": "motion",
+   "state": "moving",
+   "activity": "walking",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 723.828,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 89
+  },
+  {
+   "t_s": 734.958,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 746.283,
+   "type": "motion",
+   "state": "moving",
+   "activity": "walking",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 746.286,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 754.283,
+   "type": "motion",
+   "state": "still",
+   "activity": "still",
+   "activityConfidence": 100
+  },
+  {
+   "t_s": 766.884,
+   "type": "motion",
+   "state": "still",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 804.681,
+   "type": "motion",
+   "state": "still",
+   "activity": "still",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 804.684,
+   "type": "motion",
+   "state": "still",
+   "activity": "walking",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 804.686,
+   "type": "motion",
+   "state": "still",
+   "activity": "onFoot",
+   "activityConfidence": 91
+  },
+  {
+   "t_s": 817.26,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 91
+  },
+  {
+   "t_s": 817.264,
+   "type": "motion",
+   "state": "moving",
+   "activity": "walking",
+   "activityConfidence": 91
+  },
+  {
+   "t_s": 827.354,
+   "type": "motion",
+   "state": "moving",
+   "activity": "unknown",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 834.07,
+   "type": "motion",
+   "state": "moving",
+   "activity": "still",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 834.073,
+   "type": "motion",
+   "state": "moving",
+   "activity": "walking",
+   "activityConfidence": 40
+  },
+  {
+   "t_s": 834.086,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 96
+  },
+  {
+   "t_s": 845.399,
+   "type": "motion",
+   "state": "moving",
+   "activity": "onFoot",
+   "activityConfidence": 98
+  },
+  {
+   "t_s": 849.611,
+   "type": "stop"
+  }
+ ]
+}

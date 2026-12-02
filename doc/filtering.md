@@ -15,9 +15,14 @@ Order per fix (in the background isolate):
      `maxVerticalAccuracyMeters` to reject (`rejectedVerticalAccuracy`).
    - hAcc between `accuracyThresholdMeters` (15) and `indoor.coarseMaxAccuracyMeters` (30, 50 before 0.9.0) is
      **accepted as `quality = coarse`** (see [Indoor](#indoor--high-rise)).
-3. **Speed jump**: reported speed > `maxSpeedKmh` (150) or implied speed between fixes (minus the
+   - At Start only, a first fix up to `filter.initialFixMaxAccuracyMeters` (100 m) may still be
+     published as `initialCoarse` within `initialFixTimeoutMs` (30 s); see [Stationary lock](#stationary-lock--implied-speed).
+3. **Speed jump**: reported speed > `maxSpeedKmh` (150) or implied speed between *raw* fixes (minus the
    accuracy margin) > 150 km/h → `rejectedSpeedJump`. After `maxConsecutiveRejections` in a row the
-   reference point is reset (e.g. after a tunnel).
+   reference point is reset (e.g. after a tunnel). **Implied speed from the last published / held
+   point** (0.12.0, `filter.maxImpliedSpeedMps` default 60 m/s, no accuracy margin,
+   `impliedSpeedFromPublishedEnabled: true`) is applied as well, including after an EKF re-init, so a
+   65 m indoor snap in under a second is dropped. `0` disables the published-point gate.
 4. **Warm-up** (stable accuracy) and **spike** (accuracy > `spikeFactor` × median).
 5. **Kinematic Adaptive EKF**:
    - State `x = [px, py, vx, vy]` in a local ENU plane (metres), constant-velocity model with random
@@ -67,7 +72,7 @@ IMU heuristics flag honest users. The indoor path avoids all of that:
 | 3 | **Safe EKF re-init** | After consecutive rejections, re-init only if the rejected fixes agree with each other (≤ `reinitAgreementMeters`), each has accuracy ≤ `reinitMaxAccuracyMeters` (15) **and** IMU/activity shows motion. Otherwise hold + inflate P (capped by `reinitMaxInflation`). |
 | 4 | **No false mock accusations** | Indoor drift is reported as `indoorDrift`, not `imuStationaryButMoved` (see the mock table). |
 | 5 | **`indoorLikely` + `quality`** | Score 0..1 (`1−Π(1−w)`, threshold `indoorLikelyThreshold` 0.5). Cues: used satellites < 4 (0.35), mean C/N0 of used satellites < 28 dB-Hz (0.35, plus 0.30 below 20), ≥ 8 visible but < 40 % used (0.25), accuracy > 20 m (0.30) / > 40 m (0.50), non-GPS provider (0.25), IMU still (0.15), Wi-Fi radio off with poor accuracy (0.10). Low C/N0 plus many-visible-few-used is enough on its own. Present on every `LocationFix` and payload. |
-| 6 | **Activity recognition** | Android: Activity Recognition **Transition API** (`play-services-location`) via a manifest receiver + `ACTIVITY_RECOGNITION`; iOS: `CMMotionActivityManager`. A `unknown/moving/still` state machine with `motion.stopTimeoutMs` (default 3 min). Optional `balancedWhileStill`. A watchdog re-registers when silent (`activityWatchdogMs`). |
+| 6 | **Activity recognition** | Android: Activity Recognition **Transition API** plus periodic **activity updates** (`motion.activityRecognitionIntervalMs`, default 10 s) via non-exported manifest receivers, explicit `PendingIntent`s (`FLAG_MUTABLE` on Android 12+) and `ACTIVITY_RECOGNITION`; iOS: `CMMotionActivityManager`. Updates carry a confidence (0–100) and keep working when the device is already still (the Transition API alone would stay silent). A `unknown/moving/still` state machine with `motion.stopTimeoutMs` (default 3 min) and, once still, `motion.motionTriggerDelayMs` (default 3 s) before a moving activity is accepted. Optional `balancedWhileStill`. A watchdog re-registers when *updates and transitions* are both silent (`activityWatchdogMs`). |
 | 7 | **Barometer** | Android `TYPE_PRESSURE` + `SensorManager.getAltitude`; iOS `CMAltimeter`. `relativeAltitude`, `floorChange` (≈ `floorHeightMeters` 3 m/floor), `floor` when calibrated (`calibrateFloor(floor)` in the lobby), `verticalMotion` (`lift` / `stairs` / `none`) + `verticalSpeed`. No sensor: fields stay empty, no error. |
 
 Measured on a real phone next to a high-floor window: 14–24 satellites used out of ~75 visible, mean
@@ -75,18 +80,158 @@ C/N0 22–25 dB-Hz (open sky is typically 35–45), raw accuracy ~3 m but the po
 ~12 m while the phone lay still. The current thresholds classify that as `indoorLikely = true` while
 open-sky data (C/N0 ≥ 35, ≥ 50 % of satellites used) stays `false`.
 
-**Driving away from a parked spot (0.11.0).** A phone in a car holder can have a smooth IMU and no
-usable Doppler speed, so the motion exits of the stationary anchor may never fire. The anchor is also
-left on an *outward trail*: `anchorTrailMinFixes` (3) consecutive fixes outside the exit radius, each at
-least `anchorTrailMinStepMeters` (2 m) farther from the anchor than the previous one (or two fixes with
-an outward step of at least `anchorTrailFarStepMeters`, 50 m, for sparse low-power fixes), all with
-accuracy <= `anchorTrailMaxAccuracyMeters` (20 m). That counts as motion, so the low-power priority
-ends too. A static or back-and-forth multipath cluster or a slow drift never qualifies. When the EKF
+**Driving away from a parked spot (0.11.0, tightened in 0.12.0).** A phone in a car holder can have a
+smooth IMU and no usable Doppler speed, so the motion exits of the stationary anchor may never fire.
+The anchor can still be left on an *outward trail* (a strict fallback): `anchorTrailMinFixes` (3)
+consecutive fixes outside the exit radius, each farther from the anchor than the previous one by at
+least `max(anchorTrailMinStepMeters, accuracy × anchorTrailMinStepAccuracyFactor)` when
+`anchorTrailScaleMinStep` is true (defaults 2 m / 0.5), or two fixes with an outward step of at least
+`anchorTrailFarStepMeters` (50 m) for sparse low-power fixes, all with accuracy <=
+`anchorTrailMaxAccuracyMeters` (20 m), and the path must be mostly straight and at least walking pace.
+That trail may reset the stop-timeout window if the device is **not yet** still, but **cannot leave
+`still`** once the stationary lock is on (GNSS displacement is not corroboration). A static or
+back-and-forth multipath cluster, a 2–4 m indoor creep, or a teleport never qualifies. When the EKF
 rejects a steady moving run of fixes (for example after a sharp turn without Doppler), it restarts on
-the newest fix with the run's speed and heading. While the anchored low-power priority is on, a fix
-outside the exit radius switches to high accuracy at once (probe), so the trail is confirmed with dense
-fixes; a blip that returns inside goes back to low power. Turn the trail logic off with
+the newest fix with the run's speed and heading. `leavingAnchor` becomes true only after
+`leavingAnchorMinFixes` (default 3) consecutive outside fixes; it no longer raises the location
+priority by itself. The Android still probe is the high-accuracy window while still, and it returns to
+low power unless a corroborated wake has already left still. Turn the trail logic off with
 `anchorTrailExitEnabled: false`.
+
+### Stationary lock & implied speed
+
+See [Motion and power](motion-and-power.md#stationary-lock-0120) for the wake rules. The filter also
+exposes:
+
+- `FilterDecision.pinned` when a raw fix is received while still and the output is the last published
+  point;
+- `filter.maxImpliedSpeedMps` (60 m/s) against that published / held point, with no accuracy margin;
+- `filter.odometerAccuracyThresholdMeters` (20 m) and `LocationFix.odometer`: distance is added only
+  when the current published fix is at least this accurate (the threshold used for “false distance”);
+- diagnostic fields `distanceToAnchor`, `leavingAnchor`, `filterDecision`, `activityConfidence` on
+  `LocationFix` / `FilterResult`.
+
+From 0.13.0, after a corroborated wake the **lock-release gate**
+(`filter.lockReleaseGateEnabled`, default `true`) keeps publishing the pin until a new fix is
+within `max(lockReleaseMinDistanceMeters, accuracy × lockReleaseAccuracyFactor)` (15 m / 1.0) of
+the pin, or `lockReleaseMinFixes` (3) consecutive consistent walking-or-faster fixes (or Doppler
+at walking pace) agree. A geofence-confirmed departure is not re-held. The hop from the pin to
+the first released fix is omitted from the odometer when `odometerSkipLockReleaseHop` is true
+(the default). Filter decisions `pinnedRelease` and `startupHold` record a held pin after a wake
+or during the startup publish hold.
+
+From 0.13.4, `filter.pinPublishedWhileLocked` (default `true`) keeps the published
+latitude/longitude on that pin until the gate passes by a consistent trail, the vehicle
+fast path, or one of the pin-hold release paths below. A single fix that is merely near
+the pin no longer moves the published point, so a still segment does not accumulate a
+path while the odometer stays at 0.
+
+While the published point is pinned, any of the following also releases it, even without
+Doppler or activity-recognition agreement:
+
+- **Distance release** (`pinDistanceReleaseEnabled`, default `true`): 
+  `pinDistanceReleaseMinFixes` (3) consecutive fixes farther than
+  `max(pinDistanceReleaseMeters, accuracy × pinDistanceReleaseAccuracyFactor)` (25 m / 2.0)
+  from the pin.
+- **Max hold** (`pinMaxHoldMs`, default 20 s, `0` = off): raw fixes stay continuously
+  outside that same radius for this long.
+- **IMU-sustained** (`pinImuReleaseEnabled`, default `true`):
+  `pinImuReleaseMinFixes` (3) consecutive fixes displaced beyond the lock-release near
+  radius with IMU RMS at or above `motion.imuMotionRms`.
+
+On the 29 Nov drive replay, a 276 s `pinnedRelease` stretch was a *stop* (GNSS within
+6 m of the pin, speed 0, quiet IMU, activity still reporting vehicle). Counting a hold
+only when the raw fix is more than 15 m from the pin, the longest hold on real driving
+is about 1–2 s. The treadmill still-path is 0 m.
+
+From 0.13.4, after an IMU-only wake that follows a still of at least
+`filter.imuOnlyWakeMinStillMs` (default 3 min), a jump larger than the lock-release
+near radius is not published until activity recognition or Doppler confirms within
+`imuOnlyWakeConfirmMs` (default 10 s). `imuOnlyWakeSecondSourceEnabled` is `true` by
+default; set it to `false` to restore the 0.13.3 behaviour.
+
+From 0.13.1, `filter.wakeReleaseGateOnAnyWake` (default `true`) arms the gate — and, with
+`odometerSkipLockReleaseHop`, the odometer skip-hop — on the first fix after **any** wake out of the
+lock (IMU, Doppler, activity), even when that fix is rejected early (for example an anchored
+`rejectedJump`). In 0.13.0 the gate was armed only when the woken fix reached the pin-release code,
+so a vibration-triggered IMU wake followed by an indoor snap could add a ~25 m hop. A displacement
+wake (validated moving trail) and a geofence wake (already checked) are not re-held. The wake source
+is reported as `LocationFix.wakeSource` / `FilterResult.toMap()['wakeSource']`
+(`imu`, `doppler`, `activity`, `displacement`, `geofence`; `null` while still), and the
+`pinnedRelease` detail names it.
+
+### Odometer (0.13.1)
+
+`LocationFix.odometer` only grows on corroborated travel:
+
+| Rule | Option | Default | Effect |
+|---|---|---|---|
+| Accuracy | `odometerAccuracyThresholdMeters` | 20 m | a published fix worse than this adds nothing |
+| Motion evidence | `odometerRequireMotionEvidence`, `odometerMotionEvidenceWindowMs` | `true`, 15 s | only while the motion state is `moving` and IMU / Doppler / activity / displacement evidence is recent (not blocked while the state is still `unknown`, i.e. no IMU / AR yet) |
+| Net displacement | `odometerMinNetDisplacementMeters`, `odometerNetWindowMs` | 8 m, 30 s | distance is committed once the position is ≥ 8 m (straight line) from the last committed point: the full path if that took ≤ 30 s, otherwise only the straight-line distance. Jitter around one spot is never counted; the odometer lags real travel by up to 8 m |
+| Re-initialisation hop | `odometerSkipReinitHop` | `true` | the hop of a cluster re-init (after `maxConsecutiveRejections` agreeing rejected fixes) or of the speed-jump re-anchor is not counted; the trail re-init (consistent moving trail) still is |
+| Doppler consistency | `odometerDopplerConsistency` | `true` | each step is capped at `(speed + speedAccuracy) × dt + accuracy` of the raw fix when a usable Doppler speed is reported |
+| Hold when Doppler still (0.13.4) | `odometerHoldWhenDopplerStill` | `true` | a reported speed below `gnssStillSpeedMps` is not odometered (pedestrian gaits exempt); poor `speedAccuracy` still counts as still |
+| Vehicle evidence needs speed or IMU (0.13.4) | `odometerVehicleNeedsSpeedOrImu` | `true` | stale `vehicle` activity alone is not odometer evidence |
+| Far Doppler first-fix (0.13.4) | `lockReleaseFarDopplerMeters` | `40` m | one usable Doppler sample at `lockReleaseFastSpeedMps` or faster, this far from the pin, wakes and releases |
+| Wake / release / initial hops | `odometerSkipLockReleaseHop` | `true` | the first fix after a wake or lock release, and the initial-fix hops, are not counted |
+| Skip-hop cap (0.13.3) | `odometerSkipHopMaxMeters` | 40 m | a hop is discarded only when it is at most this (a residual indoor snap). A larger hop is real travel that started before the gate released and is credited. `0` always discards |
+| Skip-hop pin age (0.13.4) | `odometerSkipHopMaxPinAgeMs` | 30 s | a hop larger than the cap is credited only with recent motion evidence (IMU / activity / Doppler) or when the last published pin is no older than this. That stops a 50–100 m indoor snap after a long park being counted, while a mid-drive hop (young pin) or a real departure with IMU / activity is still counted. `0` = motion evidence only; a negative value restores 0.13.3 (any hop above the cap is credited) |
+| Large-hop confirmation (0.13.4) | `odometerConfirmLargeHop`, `odometerLargeHopConfirmFixes` | `true`, 2 | a hop above `odometerSkipHopMaxMeters` that passes the pin-age / motion-evidence check is held, not added at once. It is added when the next N accepted fixes all stay farther than `max(odometerSkipHopMaxMeters, hop / 2)` from the point before the hop (a real drive during a GNSS gap: credited N fixes later, same total). If a fix comes back within that radius, the hop is dropped (a lone bad far fix). The held distance is exposed as `pendingOdometerMeters`, survives `reset(keepOdometer: true)`, and is cleared by a full reset. `false` = credit at once (earlier 0.13.4 behaviour; together with `odometerSkipHopMaxPinAgeMs < 0` this is the exact 0.13.3 behaviour) |
+| Skip only from still (0.13.3) | `lockReleaseSkipHopOnlyFromStill` | `true` | a wake that happens while already driving (IMU bump) neither arms the release gate nor discards distance |
+| GNSS gap (0.13.2) | `odometerPreserveAcrossGap` | `true` | a `reset()` after a gap longer than `resetAfterGapMs` keeps the distance already driven. The distance travelled *during* the gap is not guessed (the first post-gap fix is a skip-hop), so the odometer can lag reality but never over-counts. An explicit reset still zeroes it |
+
+Replay `test/replay/run_20261129_141602_replay_test.dart` (synthetic Eiffel Tower offsets of a
+phone lying on a running treadmill) shows the effect: about 23 m of false odometer during the
+12-minute still phase with the 0.13.0-equivalent options, 0 m with the 0.13.1 defaults; the
+real walk at the end still wakes and is odometered.
+
+### Release gate and spike gate (0.13.2)
+
+The release gate now measures a step against the **previous raw fix** instead of the pinned point
+(`lockReleaseFromPreviousRaw`, default `true`), guarded by `lockReleaseMaxAccuracyMeters` (25 m) and
+`lockReleasePrevRawMaxAgeMs` (5 s). Measuring from a pin tens of seconds old made the implied speed
+look too low, so the gate held real driving for 3–14 s. A stale reference is not used: the current
+fix becomes a **seed** (a seed is not a valid step, so the trail still needs
+`lockReleaseMinFixes` valid steps).
+
+A fast vehicle path (`lockReleaseVehicleFastWake`, default `true`) releases after
+`lockReleaseFastMinFixes` (2) Doppler fixes at or above `lockReleaseFastSpeedMps` (3 m/s) with
+`speed ≥ lockReleaseFastSpeedAccFactor × speedAccuracy` (2.0). A `speedAccuracy` of 0 is treated as
+missing, and a missing one always requires the full streak (no one-fix activity shortcut). While the
+OS still reports `still` and the IMU is quiet, a **soft veto** applies only when Doppler is weak
+(`speedAccuracy` missing, or `speed < 2 × factor × speedAccuracy`), so a real departure is not
+delayed by activity recognition that has not caught up yet. A coarse fix (worse than
+`lockReleaseMaxAccuracyMeters`) never opens the gate. The trail, its seed and the fast-path streak
+are cleared on every path that ends a release attempt (reset, gap, near / fast / trail release and an
+invalid implied step).
+
+The spike gate accepts a run of rejected fixes when `spikeAgreeFixes` (3) consecutive fixes agree in
+accuracy (`spikeAgreeRatio`, 1.5), move consistently (implied speed between
+`gnssMovingSpeedMps` and `maxImpliedSpeedMps`) and stay within `spikeAgreeMaxAccuracyMeters` (25 m).
+When accuracy rises steadily and never agrees, `spikeMaxConsecutiveRejects` (8) accepts the next fix
+that is within that absolute cap. Both are counted as `accepted`, and the usual quality gate and EKF
+still apply afterwards.
+
+Replay `test/replay/run_20261129_160447_replay_test.dart` (synthetic Eiffel Tower offsets of the
+outdoor drive) shows the effect: with the 0.13.1-equivalent options the release gate held for
+hundreds of seconds and the odometer ended near 11.9 km; with the 0.13.2 defaults the longest hold
+was ~1.8 s and the odometer ~16.2 km.
+
+From 0.13.0, a **provisional initial location** (`filter.initialFixEnabled`, default `true`) can be
+published at Start when the only available fix is too coarse for the quality gate but at or below
+`initialFixMaxAccuracyMeters` (100 m), within `initialFixTimeoutMs` (30 s) of the first processed
+sample. The decision is `initialCoarse` and `quality = coarse`; the point is not added to the
+odometer. When a later fix is at or below `initialFixRefineAccuracyMeters` (30 m) the pin is
+updated as `initialRefine`. That hop is not odometered and does not count as motion, so a parked
+phone does not start “moving” when GNSS tightens from 50 m to 10 m. Real movement still leaves the
+lock through the usual AR / IMU / Doppler wake and the lock-release gate. Mid-drive starts skip
+only the hop from the provisional point to the first quality fix, then the trail is counted as
+usual. Set `initialFixEnabled: false` to keep the previous “wait for a strict / indoor-coarse
+fix” behaviour. From 0.13.4, `initialFixOnlyAtSessionStart` (default `true`) also blocks a
+mid-trip `initialCoarse` after a GNSS-gap `reset(keepOdometer: true)` — that path used to
+republish a coarse pin (a 77 m jump after a 131 s gap). An explicit `reset()` starts a new
+session and may publish a provisional pin again. Set `false` for the 0.13.3 behaviour.
 
 **Silence probe in low power (Android, 0.11.0).** Some fused providers deliver no fix at all at
 balanced priority while the phone is driven away (a field drive had 17 minutes without a fix). Without
@@ -128,7 +273,7 @@ LocationConfig(
   motion: MotionConfig(
     gnssSpeedEnabled: true,             // false = IMU + activity only
     gnssStillSpeedMps: 0.5, gnssMovingSpeedMps: 1.0,
-    gnssSpeedMaxAccuracyMps: 1.0, gnssSpeedMinFixes: 3,
+    gnssSpeedMaxAccuracyMps: 1.5, gnssSpeedMinRatio: 3.0, gnssSpeedMinFixes: 3,
   ),
 )
 ```
@@ -254,6 +399,18 @@ with a light roof can legitimately look outdoor-ish, and a modern multi-constell
 instead of being forced to `indoor`. That is the honest reading of those signals. Tune `cn0OutdoorDbHz`, `satellitesOutdoor` and the thresholds with your own recordings
 (`indoorScore`, `indoorState`, `cn0Top4` are part of every fix and the heartbeat). Low-end phones with
 fewer constellations give a different distribution than high-end ones.
+
+
+## Replay a raw-fixes CSV
+
+`dart run tool/replay_published.dart <fixes.csv> <events.csv> <out.csv>` runs the
+0.13.4 `LocationFilterEngine` over a raw-fixes CSV (only rows with `kind=raw`).
+Optional environment variables `REPLAY_FILTER_JSON` and `REPLAY_MOTION_JSON` take a
+JSON object that is merged onto the default `FilterConfig` / `MotionConfig`. See the
+comment at the top of `tool/replay_published.dart` for the expected columns. A held
+large hop is visible on the engine as `pendingOdometerMeters` until it is confirmed
+or dropped.
+
 
 ## Drive mode, road-hugging & road snapping
 

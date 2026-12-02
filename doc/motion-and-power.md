@@ -80,6 +80,108 @@ stillMinDistanceMeters`. **Updates are never stopped**, only made sparse (so no 
 phone is parked). Moving: back to high accuracy at `intervalMs` (1 s). The watchdog does not restart the
 provider merely because it is silent in this mode.
 
+### Stationary lock (0.12.0)
+
+Once the motion state is `still` (no motion evidence for `motion.stopTimeoutMs`, default 3 min) the
+last published point is **pinned** (`motion.stationaryLockEnabled`, default `true`). New raw fixes
+are not published; they are re-emitted as `FilterDecision.pinned` / `quality = held`. GNSS
+displacement is ignored for *leaving* still (it can still reset the stop-timeout window if the state
+is not yet `still`, so a drive that started before the timeout does not freeze).
+
+The device leaves still only on corroborated evidence:
+
+- a moving OS activity (`walking`, `running`, `vehicle`, `bicycle`, `onFoot`, …) sustained for
+  `motion.motionTriggerDelayMs` (default 3 s). A return to `still` before the delay cancels the wake.
+  `0` = no delay. The delay applies only when already still.
+- sustained IMU RMS above `imuMotionRms` (`stationaryWakeOnImu`, default `true`);
+  From 0.13.4, after a still of at least `filter.imuOnlyWakeMinStillMs` (3 min), an
+  IMU-only wake does not publish a jump larger than the lock-release near radius
+  until activity recognition or Doppler confirms within `imuOnlyWakeConfirmMs`
+  (10 s). Set `filter.imuOnlyWakeSecondSourceEnabled` to `false` to turn this off.
+- GNSS Doppler speed at or above `gnssMovingSpeedMps` for `gnssSpeedMinFixes` consecutive fixes,
+  typically after a still-probe wake (`stationaryWakeOnDoppler`, default `true`). From 0.13.1:
+  - Doppler is ignored for `dopplerWakeIgnoreAfterAcquireMs` (10 s) after a GNSS (re-)acquisition
+    (a fix more than `dopplerAcquireGapMs`, 5 s, after the previous one) while locked: the first
+    seconds of a still probe often report 1–5 m/s on a phone that is not moving;
+  - with `stationaryDopplerWakeRequiresImu` (default `true`) Doppler needs corroboration while
+    locked: IMU RMS ≥ `dopplerWakeImuMinRms` (1.5 m/s², above treadmill / desk vibration), a moving
+    activity (walking, running, on bicycle, in vehicle — also while it is waiting for
+    `motionTriggerDelayMs`), or Doppler moving for `dopplerWakeSustainedMs` (20 s; `0` = off) so a
+    smooth vehicle without IMU motion or activity recognition still wakes;
+  - the source of the last wake is published as `MotionUpdate. From 0.13.4 a Doppler sample is trusted when its speed accuracy is at or
+  below `gnssSpeedMaxAccuracyMps` (default **1.5 m/s**, was 1.0) or when
+  `speed / speedAccuracy` is at least `gnssSpeedMinRatio` (default 3.0; `0` disables
+  the ratio path). A field run had a median speed accuracy of 1.2 m/s, so the 1.0 cap
+  ignored most samples.wakeSource` and
+    `LocationFix.wakeSource` (`imu`, `doppler`, `activity`, `displacement`, `geofence`).
+- a large-radius / geofence-style fallback (`stationaryGeofenceFallbackEnabled`, default `true`;
+  `stationaryRadiusMeters` 150 m; `stationaryRadiusMinFixes` 2) **only** when activity recognition is
+  disabled, denied, failed, or silent for `activityStartupGraceMs` (60 s) / `activityWatchdogMs`.
+  From 0.13.0 a *start-in-still* path (`motion.startupStillEnabled`) enters `still` as soon as
+  activity recognition says `still` (confidence ≥ `startupStillMinConfidence`, default 80) and the
+  IMU has been still for `startupStillMinImuWindows` (2) windows, without waiting for the 3-minute
+  stop timeout. A *startup publish hold* (`startupHoldEnabled`, 15 s) then keeps a wandering trail
+  from being published. After a wake, a *lock-release gate* (see the filtering page) must pass
+  before a point off the pin is published. A *provisional initial location*
+  (`filter.initialFixEnabled`) may still be published quickly at Start from a coarse fix (up to
+  100 m) and later refined; that refine hop does not leave still or add to the odometer. Real
+  movement still needs a corroborated AR / IMU / Doppler wake plus the release gate.
+  Implied speed from the pin must be at least walking pace and at most `filter.maxImpliedSpeedMps`,
+  so an indoor teleport cannot take this path.
+
+See also [Filtering](filtering.md#stationary-lock--implied-speed).
+
+### Activity recognition (0.12.0)
+
+Android uses both the Activity Recognition **Transition** API and periodic **activity updates**
+(`motion.activityRecognitionIntervalMs`, default 10 s; `0` = transitions only). Transitions report
+only a *change* of activity: if the phone is already still when tracking starts and stays still, no
+transition is ever delivered, `activity` stays `null`, and the watchdog would keep re-registering.
+Updates deliver the current activity with a confidence (0–100) even when nothing changes. Registration
+uses an explicit `PendingIntent` (`FLAG_MUTABLE` on Android 12+) and non-exported receivers; permission
+checks and failures are logged (`FgblActivity` log tag) and forwarded as `activityStatus` events.
+iOS continues to use `CMMotionActivityManager`.
+
+The activity watchdog (`motion.activityWatchdogMs`, default **180 s** since 0.13.0; was 600 s)
+re-registers when updates and transitions are both silent. `activityWatchdogBackoffEnabled`
+(default `true`) doubles that silent interval up to `activityWatchdogMaxMs` (15 min). If the last
+activity was `still` at or above `activityKeepaliveMinConfidence` (80), the first quiet stretch
+does **not** mark activity recognition dead and does not arm the geofence fallback until
+`activityDeadAfterSilentCycles` (2) silent cycles. A later update clears that dead state.
+
+### Still probe (Android)
+
+While the low-power request is active, `motion.stillProbeIntervalMs` (default 120 s; `0` = off) starts
+a short high-accuracy request of `stillProbeDurationMs` (default 20 s). The probe stays **on** by
+default. It exists so a drive-away can produce Doppler / accurate fixes when the fused provider is
+silent at balanced priority. **The probe cannot declare the device moving by itself** (0.12.0): when
+it ends, the request returns to balanced / low power unless a corroborated wake has already left
+still. `leavingAnchor` also no longer raises accuracy on its own (`indoor.leavingAnchorMinFixes`,
+default 3, is only a diagnostic flag).
+
+From 0.13.0, `motion.stillProbeBackoffEnabled` (default `true`) grows that interval exponentially
+up to `stillProbeMaxIntervalMs` (15 min) while the device is stationary-locked, activity recognition
+is confidently still, and the IMU is still. The interval resets to 120 s on a corroborated wake,
+a moving activity, IMU motion, or a dead AR source. Status events include `intervalMs` and
+`nextIntervalMs`.
+
+From 0.13.3 the probe is also armed with `AlarmManager` (the `Handler` callback alone is deferred
+while the CPU is in Doze). `setAndAllowWhileIdle` is throttled in Doze — typically no more than
+about once every 9 minutes — so a 120 s interval is not guaranteed while the device sleeps.
+From 0.13.4, `motion.stillProbeUseExactAlarm` (default `true`) uses
+`setExactAndAllowWhileIdle` when `SCHEDULE_EXACT_ALARM` is granted (`AlarmManager.canScheduleExactAlarms`),
+and falls back to `setAndAllowWhileIdle` when it is not, or if setting an exact alarm fails.
+Set `false` to always use the inexact API. From 0.13.4 that alarm is delivered to a
+non-exported `StillProbeReceiver`, not by starting `LocationService` directly:
+
+- if the foreground service is already running, the receiver delivers `ACTION_STILL_PROBE` to it;
+- if tracking should still be running (`wasRunning`) but the process has died, the receiver starts
+  the foreground service (which always calls `startForeground` before the probe runs);
+- if the user has stopped tracking, the receiver does nothing and does not start the service.
+
+This avoids Android 8+ killing a cold-started service that had not reached `startForeground`.
+A leftover 0.13.3 service-targeted alarm is cancelled when a new probe is scheduled.
+
 ### Location switched off & notification swiped away (Android)
 - `PROVIDERS_CHANGED_ACTION` / `MODE_CHANGED_ACTION`: status `locationDisabled` / `locationEnabled`,
   the watchdog stops restarting while GPS is off, the notification text changes ("Location is off -

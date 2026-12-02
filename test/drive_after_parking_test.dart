@@ -23,6 +23,7 @@ class DriveRun {
 
 DriveRun drive({
   IndoorConfig indoor = const IndoorConfig(),
+  MotionConfig motion = const MotionConfig(),
   bool doppler = false,
   double imu = 0.3,
   int everySeconds = 1,
@@ -30,7 +31,7 @@ DriveRun drive({
   double noise = 0,
 }) {
   final run = DriveRun();
-  final e = run.engine = LocationFilterEngine(indoor: indoor);
+  final e = run.engine = LocationFilterEngine(indoor: indoor, motionConfig: motion);
   final n = Noise(7);
   // Parked for 2 min: anchored.
   for (var i = 0; i < 120; i++) {
@@ -103,12 +104,18 @@ void main() {
       expect(r.outputs, r.fixes);
     });
 
-    test('anchorTrailExitEnabled: false reproduces the old frozen track', () {
-      final r = drive(indoor: const IndoorConfig(anchorTrailExitEnabled: false));
-      expect(r.engine.isAnchored, isTrue);
-      expect(r.outputs, lessThan(5));
-      expect(r.maxError, greaterThan(400)); // the output stayed at the parking spot
-    });
+    test(
+      'anchorTrailExitEnabled: false keeps the anchor when the geofence fallback is also off',
+      () {
+        final r = drive(
+          indoor: const IndoorConfig(anchorTrailExitEnabled: false),
+          motion: const MotionConfig(stationaryGeofenceFallbackEnabled: false),
+        );
+        expect(r.engine.isAnchored, isTrue);
+        expect(r.outputs, lessThan(5));
+        expect(r.maxError, greaterThan(400)); // the output stayed at the parking spot
+      },
+    );
   });
 
   group('a still phone keeps its anchor', () {
@@ -181,8 +188,9 @@ void main() {
   });
 
   // The field failure: the low-power request delivered nothing for ~17 min while driving. The
-  // native silence probe then delivers a 1 Hz burst far from the parked spot; the filter must
-  // leave the anchor within a few probe fixes instead of holding the parked position.
+  // native silence probe then delivers a 1 Hz burst far from the parked spot. After the stop
+  // timeout the stationary lock is on, so a plausible implied-speed geofence fallback (AR is
+  // silent in this synthetic drive) must leave still; a teleport would stay pinned.
   test('a probe burst after a long silence leaves the anchor quickly', () {
     final e = LocationFilterEngine();
     for (var i = 0; i < 120; i++) {
@@ -205,5 +213,84 @@ void main() {
     expect(e.isAnchored, isFalse);
     expect(firstOut, inInclusiveRange(0, 5));
     expect(e.motion.state(), MotionState.moving);
+  });
+
+  test('after the stop timeout a real drive-away is still detected (geofence fallback)', () {
+    // Park longer than stopTimeoutMs so the lock is engaged, then drive.
+    final e = LocationFilterEngine();
+    for (var i = 0; i < 200; i++) {
+      e.process(fixAt(i, speed: 0, speedAccuracy: 0.3, imuRms: 0.05, imuSamples: 20));
+    }
+    expect(e.motion.state(), MotionState.still);
+    var firstOut = -1;
+    for (var k = 0; k * 8 <= 600; k++) {
+      final s = k * 8.0;
+      final (east, north) = route(s);
+      final f = fixAt(200 + k, east: east, north: north, accuracy: 5, imuRms: 0.05, imuSamples: 20);
+      final out = e.process(f).output;
+      if (out != null && firstOut < 0) {
+        if (haversineMeters(out.latitude, out.longitude, f.latitude, f.longitude) < 30) {
+          firstOut = k;
+        }
+      }
+    }
+    expect(e.motion.state(), MotionState.moving);
+    expect(e.isAnchored, isFalse);
+    expect(firstOut, greaterThanOrEqualTo(0));
+    expect(
+      firstOut,
+      lessThan(30),
+      reason: 'a real 8 m/s drive must be followed within ~150 m + 2 fixes',
+    );
+  });
+
+  test('after the stop timeout Doppler or IMU still wakes a real drive', () {
+    final e = LocationFilterEngine();
+    for (var i = 0; i < 200; i++) {
+      e.process(fixAt(i, speed: 0, speedAccuracy: 0.3, imuRms: 0.05, imuSamples: 20));
+    }
+    expect(e.motion.state(), MotionState.still);
+    // A smooth (low-IMU) vehicle without activity recognition: since 0.13.1 Doppler
+    // alone needs `dopplerWakeSustainedMs` (20 s) of moving speed to wake the lock.
+    for (var k = 0; k < 30; k++) {
+      e.process(
+        fixAt(
+          200 + k,
+          east: k * 8.0,
+          accuracy: 5,
+          speed: 8,
+          speedAccuracy: 0.4,
+          imuRms: 0.05,
+          imuSamples: 20,
+        ),
+      );
+    }
+    expect(e.motion.state(), MotionState.moving);
+    expect(e.motion.lastWakeSource, isNotNull);
+  });
+
+  test('0.13.0 behaviour: Doppler alone wakes at once with the IMU requirement off', () {
+    final e = LocationFilterEngine(
+      motionConfig: const MotionConfig(stationaryDopplerWakeRequiresImu: false),
+    );
+    for (var i = 0; i < 200; i++) {
+      e.process(fixAt(i, speed: 0, speedAccuracy: 0.3, imuRms: 0.05, imuSamples: 20));
+    }
+    expect(e.motion.state(), MotionState.still);
+    for (var k = 0; k < 10; k++) {
+      e.process(
+        fixAt(
+          200 + k,
+          east: k * 8.0,
+          accuracy: 5,
+          speed: 8,
+          speedAccuracy: 0.4,
+          imuRms: 0.05,
+          imuSamples: 20,
+        ),
+      );
+    }
+    expect(e.motion.state(), MotionState.moving);
+    expect(e.motion.lastWakeSource, 'doppler');
   });
 }

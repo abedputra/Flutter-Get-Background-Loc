@@ -30,6 +30,34 @@ Flutter's `plugin_platform_interface`.
 - **Persistent upload queue** with backoff, `uuid` + `seq` per record, batching and Wi-Fi-only options.
 - Indoor score, motion state, drive mode, barometer floors, heartbeat. **Every feature can be switched
   off** and then starts nothing.
+- **Stationary lock (0.12.0 / 0.13.x):** while still, the last published point is pinned; GNSS cannot leave
+  still alone. 0.13.0 adds a fast start-in-still when activity recognition and the IMU agree, a
+  startup publish hold, a post-unlock release gate, a provisional initial location at Start (coarse
+  first fix, later refined, neither hop on the odometer), activity-watchdog backoff and still-probe
+  backoff. 0.13.1 ignores Doppler transients after GNSS re-acquisition, requires IMU / activity /
+  sustained Doppler before Doppler alone can wake the lock, arms the release gate after any wake,
+  and only odometers corroborated net displacement (`wakeSource` is reported on every fix).
+  0.13.2 keeps the odometer across a GNSS-gap reset, releases a vehicle from the previous raw
+  fix (plus a Doppler fast path), and caps a smooth accuracy-spike reject run.
+  0.13.3 credits a post-wake hop only when it is a residual snap (default cap 40 m) and arms
+  the still probe with `AlarmManager` so it survives Doze.
+  0.13.4 starts the still probe in the foreground when tracking should already be on (otherwise
+  it is delivered through a receiver, never as a cold start), credits a hop above the cap only
+  with motion evidence or a young pin, does not publish a mid-trip `initialCoarse` after a
+  keep-odometer reset, uses `setExactAndAllowWhileIdle` when exact alarms are permitted,
+  trusts Doppler at 1.5 m/s accuracy or `speed / speedAccuracy >= 3`, requires a second
+  source after an IMU-only wake following a long still, and keeps the published point on
+  the pin while locked (`pinPublishedWhileLocked`, default `true`), with distance, max-hold
+  and IMU-sustained release paths so a real departure is not held.
+  A hop above the cap (for example the first fix after a GNSS gap while driving) is added to
+  the odometer only after the next 2 accepted fixes stay away from the old pin
+  (`odometerConfirmLargeHop`, default `true`): a real drive during the gap is still counted,
+  a lone bad far fix is not.
+  `dart run tool/replay_published.dart` replays the engine over a raw-fixes CSV;
+  `REPLAY_FILTER_JSON` and `REPLAY_MOTION_JSON` override defaults.
+  Configurable wakes and defaults: [motion and power](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/motion-and-power.md#stationary-lock-0120),
+  [filtering](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/filtering.md#stationary-lock--implied-speed),
+  [configuration](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/configuration.md).
 
 ## Installation
 
@@ -41,7 +69,7 @@ or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  flutter_get_background_loc: ^0.11.2
+  flutter_get_background_loc: ^0.13.4
 ```
 
 ```dart
@@ -138,7 +166,7 @@ and the [Benchmarks](https://github.com/abedputra/Flutter-Get-Background-Loc/blo
 | Android / iOS setup, permissions, Google Play, OEM battery killers | [platform-setup.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/platform-setup.md) |
 | Every config option and its default | [configuration.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/configuration.md) |
 | EKF, gating, anchor, indoor score, drive mode, road snapping | [filtering.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/filtering.md) |
-| Presets, low power, still probe, batching, restart | [motion-and-power.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/motion-and-power.md) |
+| Presets, low power, still probe, stationary lock, activity recognition, batching, restart | [motion-and-power.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/motion-and-power.md) |
 | Upload, payload, queue, server dedup | [upload.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/upload.md) |
 | GNSS warm-up | [gnss-warm-up.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/gnss-warm-up.md) |
 | Mock-location detection, Play Integrity | [mock-detection.md](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/mock-detection.md) |

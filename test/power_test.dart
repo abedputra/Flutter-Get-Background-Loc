@@ -31,6 +31,8 @@ class SpyPlatform extends FlutterGetBackgroundLocPlatform with MockPlatformInter
     int intervalMs, {
     double minDistanceMeters = 0,
     String? iosAccuracy,
+    bool? stillProbeBackoffActive,
+    int? stillProbeIntervalMs,
   }) async {
     priorities.add((priority, intervalMs, minDistanceMeters, iosAccuracy));
     return true;
@@ -400,7 +402,7 @@ void main() {
   group('4b. while still: enqueue only if moved or heartbeat due', () {
     LocationPipeline pipe(List<String> bodies, {SendConfig? send}) => LocationPipeline(
       config: LocationConfig(
-        motion: const MotionConfig(stopTimeoutMs: 20000),
+        motion: const MotionConfig(stopTimeoutMs: 20000, stationaryLockEnabled: false),
         send:
             send ??
             const SendConfig(url: 'https://x.test', intervalMs: 0, stillHeartbeatMs: 120000),
@@ -485,48 +487,49 @@ void main() {
       },
     );
 
-    test('anchored low power: a fix outside the anchor probes with high accuracy, '
-        'an outward trail releases the anchor, a multipath blip returns to low power', () async {
-      const cfg = LocationConfig(
-        motion: MotionConfig(stopTimeoutMs: 1000, balancedWhileStill: true),
-      );
-      final fake = SpyPlatform({'config': cfg.toMap()});
-      final rt = BackgroundRuntime(platform: fake);
-      await rt.start();
-      for (var i = 0; i < 70; i++) {
-        fake.controller.add({'type': 'location', 'fix': fixWith(i, imu: imuStill).toMap()});
-      }
-      await tick();
-      expect(rt.pipeline!.engine.isAnchored, isTrue);
-      expect(fake.priorities.last.$1, 'balanced');
-      // One far fix (a multipath blip or the start of a drive): probe with high accuracy.
-      fake.controller.add({
-        'type': 'location',
-        'fix': fixWith(70, east: 40, imu: imuStill).toMap(),
-      });
-      await tick();
-      expect(fake.priorities.last.$1, 'high');
-      // Back inside the exit radius: it was a blip, low power again.
-      fake.controller.add({'type': 'location', 'fix': fixWith(71, imu: imuStill).toMap()});
-      await tick();
-      expect(fake.priorities.last.$1, 'balanced');
-      expect(rt.pipeline!.engine.isAnchored, isTrue);
-      // A real departure with a smooth IMU: fixes move steadily away.
-      for (var k = 0; k < 6; k++) {
-        final f = fixWith(72 + k, east: 30.0 + 8 * k, imu: (0.3, 20));
-        fake.controller.add({'type': 'location', 'fix': f.toMap()});
-      }
-      await tick();
-      expect(rt.pipeline!.engine.isAnchored, isFalse);
-      expect(rt.pipeline!.engine.trailExitCount, 1);
-      expect(fake.priorities.last.$1, 'high');
-      await rt.dispose();
-    });
+    test(
+      'anchored low power: a far blip stays low power; a corroborated wake raises accuracy',
+      () async {
+        const cfg = LocationConfig(
+          // Anchor at 45 s, then lock after the 60 s stop timeout.
+          motion: MotionConfig(stopTimeoutMs: 60000, balancedWhileStill: true),
+        );
+        final fake = SpyPlatform({'config': cfg.toMap()});
+        final rt = BackgroundRuntime(platform: fake);
+        await rt.start();
+        for (var i = 0; i < 70; i++) {
+          fake.controller.add({'type': 'location', 'fix': fixWith(i, imu: imuStill).toMap()});
+        }
+        await tick();
+        expect(rt.pipeline!.engine.isAnchored, isTrue);
+        expect(fake.priorities.last.$1, 'balanced');
+        // One far fix is no longer enough to raise accuracy (leavingAnchor needs N
+        // fixes and does not itself end low power). The still probe is the
+        // high-accuracy window while still.
+        fake.controller.add({
+          'type': 'location',
+          'fix': fixWith(70, east: 40, imu: imuStill).toMap(),
+        });
+        await tick();
+        expect(fake.priorities.last.$1, 'balanced');
+        expect(rt.pipeline!.engine.isAnchored, isTrue);
+        // A corroborated IMU wake leaves still and returns to high accuracy.
+        fake.controller.add({
+          'type': 'location',
+          'fix': fixWith(71, east: 40, imu: imuMoving).toMap(),
+        });
+        await tick();
+        expect(rt.pipeline!.motion.state(), MotionState.moving);
+        expect(fake.priorities.last.$1, 'high');
+        await rt.dispose();
+      },
+    );
 
     test('motion change flushes the upload queue immediately', () async {
       final bodies = <String>[];
       final cfg = LocationConfig(
-        motion: const MotionConfig(stopTimeoutMs: 1000),
+        motion: const MotionConfig(stopTimeoutMs: 5000),
+        filter: const FilterConfig(warmUpMinDurationMs: 0, warmUpStableCount: 1),
         send: const SendConfig(url: 'https://x.test', intervalMs: 0, syncThreshold: 1000),
       );
       final fake = SpyPlatform({'config': cfg.toMap()});
@@ -538,7 +541,12 @@ void main() {
         },
       );
       await rt.start();
-      for (var i = 0; i < 4; i++) {
+      // Accepted fixes are queued (threshold 1000: not sent yet). Crossing still flushes.
+      for (var i = 0; i < 3; i++) {
+        fake.controller.add({'type': 'location', 'fix': fixWith(i, imu: imuStill).toMap()});
+      }
+      await tick();
+      for (var i = 5; i < 8; i++) {
         fake.controller.add({'type': 'location', 'fix': fixWith(i, imu: imuStill).toMap()});
       }
       await tick(10);

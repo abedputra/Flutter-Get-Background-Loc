@@ -26,6 +26,8 @@ class SpyPlatform extends FlutterGetBackgroundLocPlatform with MockPlatformInter
     int intervalMs, {
     double minDistanceMeters = 0,
     String? iosAccuracy,
+    bool? stillProbeBackoffActive,
+    int? stillProbeIntervalMs,
   }) async {
     priorities.add('$priority/$intervalMs');
     priorityArgs.add((minDistanceMeters, iosAccuracy));
@@ -197,8 +199,9 @@ void main() {
       expect(m.imuStill, isTrue);
       expect(m.hasRecentMotion(ms(30), withinMs: 5000), isFalse);
       expect(m.state(ms(150)), MotionState.still);
-      m.onActivity('still', entering: false, ts: ms(160)); // STILL exit = moving
-      expect(m.state(ms(160)), MotionState.moving);
+      m.onActivity('still', entering: false, ts: ms(160)); // STILL exit starts the delay
+      expect(m.state(ms(160)), MotionState.still);
+      expect(m.state(ms(160 + const MotionConfig().motionTriggerDelayMs)), MotionState.moving);
     });
 
     test('works from activity events alone (no IMU)', () {

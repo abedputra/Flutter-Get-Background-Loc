@@ -55,7 +55,7 @@ void main() {
           );
         }
         expect(e.isAnchored, isTrue);
-        expect(e.anchorHeldCount, greaterThan(100));
+        expect(e.anchorHeldCount + e.heldCount, greaterThan(100));
       });
     }
 

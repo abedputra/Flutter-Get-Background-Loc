@@ -45,6 +45,26 @@ enum FilterDecision {
 
   /// Older than the last processed fix (batched / out-of-order delivery).
   rejectedStale,
+
+  /// The motion state is still and the stationary lock is on: the last published
+  /// point is re-emitted and this raw fix does not move the output.
+  pinned,
+
+  /// After a wake, the first new fix was not near the pin and had no consistent
+  /// walking-or-faster trail / Doppler yet, so the pin is still published.
+  pinnedRelease,
+
+  /// Startup publish hold: a wandering trail is not published until still is
+  /// confirmed, motion is corroborated, or the hold timeout elapses.
+  startupHold,
+
+  /// A provisional first location published at Start because the only available
+  /// fix was too coarse for the normal quality gate. Not added to the odometer.
+  initialCoarse,
+
+  /// The provisional initial pin was replaced by a better fix. The hop is not
+  /// added to the odometer and does not count as motion.
+  initialRefine,
 }
 
 /// Outcome of processing one raw fix: the decision, the raw fix and, when emitted, the filtered output.
@@ -106,11 +126,25 @@ class FilterResult {
   /// Human readable reason of a rejection, e.g. `hAcc 32.0 m > 15.0 m`.
   final String? detail;
 
+  /// Distance (m) from the stationary anchor to the raw fix, when anchored.
+  double? get distanceToAnchor => (output ?? held ?? raw).distanceToAnchor;
+
+  /// Whether the filter considers the device to be leaving the anchor.
+  bool get leavingAnchor => (output ?? held ?? raw).leavingAnchor;
+
+  /// Cumulative published distance (m) after this fix.
+  double? get odometer => (output ?? held ?? raw).odometer;
+
   /// A fresh filtered fix was produced (good / degraded / coarse).
   bool get accepted => output != null;
 
   /// A rejected raw fix (a real rejection, not warm-up / passthrough).
-  bool get rejected => output == null && decision != FilterDecision.warmingUp;
+  bool get rejected =>
+      output == null &&
+      decision != FilterDecision.warmingUp &&
+      decision != FilterDecision.pinned &&
+      decision != FilterDecision.pinnedRelease &&
+      decision != FilterDecision.startupHold;
 
   /// What should be published: the fresh fix, otherwise the held one.
   LocationFix? get emitted => output ?? held;
@@ -122,6 +156,14 @@ class FilterResult {
     'output': output?.toMap(),
     'held': held?.toMap(),
     if (detail != null) 'detail': detail,
+    if (distanceToAnchor != null) 'distanceToAnchor': distanceToAnchor,
+    'leavingAnchor': leavingAnchor,
+    if (odometer != null) 'odometer': odometer,
+    if (raw.activity != null) 'activity': raw.activity,
+    if (raw.activityConfidence != null) 'activityConfidence': raw.activityConfidence,
+    if (raw.imuRms != null) 'imuRms': raw.imuRms,
+    if ((output ?? held ?? raw).wakeSource != null)
+      'wakeSource': (output ?? held ?? raw).wakeSource,
     if (ekf != null) 'ekfAccelStd': ekf!.accelStd,
     if (ekf != null) 'ekfNis': ekf!.nis,
   };
@@ -181,6 +223,10 @@ class LocationFilterEngine {
   int _stableCount = 0;
   bool _warmedUp = false;
   int? _lastTsMs;
+  LocationFix? _lastRawFix;
+  LocationFix? _prevRawFix;
+  int? _lastNearPinTs;
+  bool _geofenceBlocked = false;
   LocationFix? _lastGood;
   LocationFix? _lastOutput;
   int _speedRejections = 0;
@@ -190,16 +236,60 @@ class LocationFilterEngine {
   double _anchorLat = 0;
   double _anchorLng = 0;
   int _outside = 0;
-  final _trail = <double>[]; // distances from the anchor of the current outward trail
+  final _trail = <_TrailSample>[]; // outward trail of fixes away from the anchor
+  int _geofenceFar = 0;
+  double _odometer = 0;
+  bool _releaseGateActive = false;
+  final List<LocationFix> _releaseTrail = [];
+  LocationFix? _releaseSeed;
+  int _fastDopplerStreak = 0;
+  int? _fastLastTs;
+  final List<LocationFix> _spikeBuffer = [];
+  int _spikeRejects = 0;
+  int _fixSeq = 0; // every in-order raw fix processed
+  int _spikeLastSeq = -1; // sequence of the last spike-buffered fix
+  bool _skipOdometerHop = false;
+  int _wakeSeen = 0;
+  String? _wakeSourceArmed;
+  LocationFix? _odoAnchor; // last committed odometer point (net-displacement rule)
+  // Large skip-hop held until the next fixes confirm it ([FilterConfig.odometerConfirmLargeHop]).
+  double _pendingHopMeters = 0;
+  LocationFix? _pendingHopPin;
+  double _pendingHopRadius = 0;
+  int _pendingHopConfirms = 0;
+  LocationFix? _largeHopPin; // set by _addOdometerCore when it credits a large hop
+  double _largeHopDist = 0;
+  double _odoPending = 0; // path since _odoAnchor not yet committed
+  LocationFix? _startupHoldOrigin;
+  int? _sessionStartMs;
+  bool _initialCoarseActive = false;
+  bool _sessionHasPublished = false;
+  bool _imuSecondSourceRequired = false;
+  bool _imuSecondSourceMet = false;
+  int _pinFarStreak = 0;
+  int? _pinFarSince;
+  int _pinImuFarStreak = 0;
+  int _pinFarSeq = -1;
 
   /// How often the anchor was left on a trail of fixes moving away from it (see
   /// `IndoorConfig.anchorTrailExitEnabled`).
   int trailExitCount = 0;
 
-  /// True while anchored and the newest fix(es) lie outside the exit radius: the device may be
-  /// leaving. The background runtime uses it to end the low-power priority early, so the
-  /// trail can be confirmed with dense fixes instead of one fix every 30 s.
-  bool get leavingAnchor => _anchored && (_trail.isNotEmpty || _outside > 0);
+  /// True while anchored and at least [IndoorConfig.leavingAnchorMinFixes] consecutive
+  /// fixes lie outside the exit radius (or that many outward-trail samples have been
+  /// collected). A single far probe fix is not enough.
+  bool get leavingAnchor {
+    if (!_anchored) return false;
+    final n = _indoor.leavingAnchorMinFixes;
+    return _trail.length >= n || _outside >= n;
+  }
+
+  /// Cumulative published distance (m) of fixes that passed the odometer accuracy threshold.
+  double get odometer => _odometer;
+
+  /// Distance (m) from the current anchor to [fix], or null when not anchored.
+  double? distanceFromAnchor(LocationFix fix) =>
+      _anchored ? haversineMeters(_anchorLat, _anchorLng, fix.latitude, fix.longitude) : null;
 
   /// How often the EKF was restarted on a steady moving trail of rejected fixes.
   int trailReinitCount = 0;
@@ -271,16 +361,27 @@ class LocationFilterEngine {
     if (indoor != null) _indoor = indoor;
     if (motionConfig != null) motion.configure(motionConfig);
     _ekf = _buildEkf(config, _indoor);
-    reset();
+    // A mid-run configure / preset switch must not zero a distance already driven.
+    reset(keepOdometer: _config.odometerPreserveAcrossGap);
   }
 
   /// Clears all state, as after a start.
-  void reset() {
+  ///
+  /// [keepOdometer] keeps the cumulative odometer across a GNSS gap or a mid-run
+  /// reconfigure (see [FilterConfig.odometerPreserveAcrossGap]). The distance
+  /// travelled during the gap itself is not guessed: the first fix after the gap
+  /// is a skip-hop (the odometer window anchor is reset below), so the value can
+  /// lag reality but never over-counts. An explicit reset leaves it at 0.
+  void reset({bool keepOdometer = false}) {
     _recentAccuracy.clear();
     _warmStartMs = null;
     _stableCount = 0;
     _warmedUp = false;
     _lastTsMs = null;
+    _lastRawFix = null;
+    _prevRawFix = null;
+    _lastNearPinTs = null;
+    _geofenceBlocked = false;
     _lastGood = null;
     _lastOutput = null;
     _speedRejections = 0;
@@ -290,6 +391,26 @@ class LocationFilterEngine {
     _far.clear();
     _outside = 0;
     _trail.clear();
+    _geofenceFar = 0;
+    if (!keepOdometer) {
+      _odometer = 0;
+      _sessionHasPublished = false;
+      _clearPendingHop();
+    }
+    _releaseGateActive = false;
+    _clearReleaseState();
+    _clearPinFarState();
+    _clearSpikeState();
+    _skipOdometerHop = false;
+    _wakeSeen = motion.wakeCount;
+    _wakeSourceArmed = null;
+    _odoAnchor = null;
+    _odoPending = 0;
+    _startupHoldOrigin = null;
+    _sessionStartMs = null;
+    _initialCoarseActive = false;
+    _clearImuSecondSource();
+    _fixSeq = 0;
     _inflation = 1;
     _ekf.reset();
   }
@@ -332,20 +453,91 @@ class LocationFilterEngine {
 
   /// True when the reported speed or the jump from the last good fix implies
   /// more than [FilterConfig.maxSpeedKmh].
-  bool isSpeedJump(LocationFix fix) {
+  bool isSpeedJump(LocationFix fix, {int? previousRawTs}) {
     final maxMps = _config.maxSpeedKmh / 3.6;
     if ((fix.speed ?? 0) > maxMps) return true;
-    final prev = _lastGood;
+    if (_impliedJump(fix, _lastGood, maxMps, withMargin: true)) return true;
+    final cap = _config.maxImpliedSpeedMps;
+    if (_config.impliedSpeedFromPublishedEnabled && cap > 0) {
+      final published = _lastOutput ?? _lastGood;
+      final prevFix = previousRawTs == null ? _lastRawFix : _prevRawFix;
+      final prevTs = previousRawTs ?? prevFix?.timestamp.millisecondsSinceEpoch;
+      if (_publishedImpliedJump(fix, published, cap, prevTs, prevFix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Implied speed between [prev] and [fix] above [maxMps]. [withMargin] subtracts the
+  /// combined horizontal accuracies (raw-to-raw gate). The published-point gate uses
+  /// no margin so a 65 m indoor snap in under a second is rejected at 60 m/s.
+  bool _impliedJump(
+    LocationFix fix,
+    LocationFix? prev,
+    double maxMps, {
+    required bool withMargin,
+    int? notBeforeMs,
+  }) {
     if (prev == null) return false;
-    final dt =
-        (fix.timestamp.millisecondsSinceEpoch - prev.timestamp.millisecondsSinceEpoch) / 1000.0;
+    var start = prev.timestamp.millisecondsSinceEpoch;
+    final ts = fix.timestamp.millisecondsSinceEpoch;
+    if (notBeforeMs != null && notBeforeMs > start && notBeforeMs < ts) {
+      start = notBeforeMs;
+    }
+    final dt = (ts - start) / 1000.0;
     if (dt <= 0) return false;
     final d = haversineMeters(prev.latitude, prev.longitude, fix.latitude, fix.longitude);
-    var margin = (prev.accuracy ?? 0) + (fix.accuracy ?? 0);
-    // Indoor + moving: multipath jumps are likelier, so the slack of the test grows
-    // (the fix is down-weighted in the EKF instead of being treated as a jump).
-    if (_indoorWeighted(fix) && !_stillNow) margin *= _indoor.robust.movingJumpMarginFactor;
-    return math.max(0.0, d - margin) / dt > maxMps;
+    var slack = 0.0;
+    if (withMargin) {
+      slack = (prev.accuracy ?? 0) + (fix.accuracy ?? 0);
+      if (_indoorWeighted(fix) && !_stillNow) slack *= _indoor.robust.movingJumpMarginFactor;
+    }
+    return math.max(0.0, d - slack) / dt > maxMps;
+  }
+
+  /// Implied speed from the last published point, with no accuracy margin.
+  ///
+  /// The interval is the time since the previous raw fix *while that raw fix was
+  /// still at the published point*. Once a previous raw is already far away, only
+  /// the incremental step is tested, so a second consistent fix at 200 m is not
+  /// treated as a 200 m/s jump.
+  bool _publishedImpliedJump(
+    LocationFix fix,
+    LocationFix? published,
+    double maxMps,
+    int? previousRawTs,
+    LocationFix? previousRaw,
+  ) {
+    if (published == null) return false;
+    final ts = fix.timestamp.millisecondsSinceEpoch;
+    if (previousRaw != null) {
+      final away = haversineMeters(
+        published.latitude,
+        published.longitude,
+        previousRaw.latitude,
+        previousRaw.longitude,
+      );
+      final dt = (ts - previousRaw.timestamp.millisecondsSinceEpoch) / 1000.0;
+      if (dt <= 0) return false;
+      if (away > 25) {
+        final step = haversineMeters(
+          previousRaw.latitude,
+          previousRaw.longitude,
+          fix.latitude,
+          fix.longitude,
+        );
+        return step / dt > maxMps;
+      }
+      final d = haversineMeters(
+        published.latitude,
+        published.longitude,
+        fix.latitude,
+        fix.longitude,
+      );
+      return d / dt > maxMps;
+    }
+    return _impliedJump(fix, published, maxMps, withMargin: false, notBeforeMs: previousRawTs);
   }
 
   /// True when the optional robust detector currently says `indoor` for [fix].
@@ -367,6 +559,7 @@ class LocationFilterEngine {
     if (!c.enabled) return FilterResult(FilterDecision.passthrough, fix, fix);
 
     final ts = fix.timestamp.millisecondsSinceEpoch;
+    final prevRawTs = _lastTsMs;
     if (_lastTsMs != null && ts < _lastTsMs!) {
       // Batched / out-of-order delivery: never feed the EKF backwards in time.
       staleCount++;
@@ -379,14 +572,32 @@ class LocationFilterEngine {
         'older than last update by ${(_lastTsMs! - ts)} ms',
       );
     }
+    _fixSeq++;
+    // Sample the lock before this fix's IMU / AR / Doppler can clear it, so a
+    // corroborated wake still arms the lock-release gate.
+    final lockedBefore = _shouldPin(ts);
+    final stillMsBefore = motion.stillForMs(ts);
     motion.onFix(fix);
+    // Evaluate a far Doppler wake *before* a gap reset can drop the pin.
+    _maybeFarDopplerWake(fix, ts);
 
     if (_lastTsMs != null && ts - _lastTsMs! > c.resetAfterGapMs) {
       // Keep warm-up / EKF / anchor across a gap while the IMU says still.
       final keep = ic.enabled && motion.imuStill;
-      if (!keep) reset();
+      if (!keep) reset(keepOdometer: c.odometerPreserveAcrossGap);
+      _clearSpikeState();
     }
+    _armOnWake(wasLocked: lockedBefore, stillMsBefore: stillMsBefore);
     _lastTsMs = ts;
+    _sessionStartMs ??= ts;
+    _prevRawFix = _lastRawFix;
+    _lastRawFix = fix;
+    final pinRef = _lastOutput ?? _lastGood;
+    if (pinRef == null ||
+        haversineMeters(pinRef.latitude, pinRef.longitude, fix.latitude, fix.longitude) <= 25) {
+      _lastNearPinTs = ts;
+      _geofenceBlocked = false;
+    }
 
     if (c.rejectMock && (fix.isMock || fix.mockSuspected)) {
       return FilterResult(
@@ -409,14 +620,17 @@ class LocationFilterEngine {
       if (ic.enabled && _isSoftGate(gate) && acc <= ic.coarseMaxAccuracyMeters) {
         coarse = true;
       } else {
+        final initial = _tryInitialCoarse(fix, ts, acc, gate);
+        if (initial != null) return initial;
         _stableCount = 0;
         return _reject(gate, fix, _gateDetail(fix, gate));
       }
     }
 
     // ---- 2. speed jump
-    if (isSpeedJump(fix)) {
+    if (isSpeedJump(fix, previousRawTs: prevRawTs)) {
       _speedRejections++;
+      _geofenceBlocked = true;
       if (!ic.enabled) {
         if (_speedRejections <= c.maxConsecutiveRejections) {
           return _reject(
@@ -426,6 +640,7 @@ class LocationFilterEngine {
           );
         }
         _ekf.reset();
+        if (c.odometerSkipReinitHop) _skipOdometerHop = true;
       } else {
         _pushReject(fix);
         if (_speedRejections <= c.maxConsecutiveRejections || !_clusterAgrees(ts)) {
@@ -440,12 +655,68 @@ class LocationFilterEngine {
         _rejectBuffer.clear();
         _anchored = false;
         reinitCount++;
+        if (c.odometerSkipReinitHop) _skipOdometerHop = true;
       }
     }
     _speedRejections = 0;
-    _lastGood = fix;
 
     final acc = fix.accuracy ?? c.fallbackAccuracyMeters;
+
+    // A better fix may replace the provisional Start pin even while still locked.
+    // The hop is not odometered and does not count as a wake.
+    if (_shouldRefineInitial(acc)) {
+      return _publishInitial(fix, ts, FilterDecision.initialRefine);
+    }
+
+    // Stationary lock: pin the last published point. GNSS cannot leave still;
+    // only a corroborated wake (AR / IMU / Doppler) or the large-radius fallback can.
+    if (lockedBefore) {
+      _maybeGeofenceWake(fix, ts, acc);
+    }
+    if (motion.takeGeofenceWake()) {
+      // A geofence-confirmed departure already passed the large-radius + implied-speed
+      // checks: do not re-hold that fix in the release gate.
+      _releaseGateActive = false;
+      _clearReleaseState();
+      _wakeSeen = motion.wakeCount;
+      if (_config.odometerSkipLockReleaseHop) _skipOdometerHop = true;
+    } else if (lockedBefore && !_shouldPin(ts)) {
+      // A corroborated wake just left still. Hold the pin until the release gate passes.
+      if (_config.lockReleaseGateEnabled) {
+        _releaseGateActive = true;
+        _clearReleaseState();
+      }
+    }
+    if (_shouldPin(ts)) {
+      return _pin(fix);
+    }
+    if (_releaseGateActive && _config.lockReleaseGateEnabled) {
+      if (!_releaseSatisfied(fix, ts, acc) || _imuOnlyFarJumpBlocked(fix, ts, acc)) {
+        return _pin(
+          fix,
+          decision: FilterDecision.pinnedRelease,
+          detail: _imuOnlyFarJumpBlocked(fix, ts, acc)
+              ? 'IMU-only wake after a long still: waiting for activity or Doppler'
+              : 'lock release gate${_wakeSourceArmed == null ? '' : ' (wake: $_wakeSourceArmed)'}: '
+                    'waiting for a near-pin fix or a consistent trail',
+        );
+      }
+      _releaseGateActive = false;
+      _clearReleaseState();
+      _wakeSourceArmed = null;
+      if (_config.odometerSkipLockReleaseHop) _skipOdometerHop = true;
+    }
+    if (_imuOnlyFarJumpBlocked(fix, ts, acc)) {
+      return _pin(
+        fix,
+        decision: FilterDecision.pinnedRelease,
+        detail: 'IMU-only wake after a long still: waiting for activity or Doppler',
+      );
+    }
+    // After a published departure, reset pin-far streaks. Done here so the
+    // IMU-only check above can still see a pin-hold that just satisfied.
+    _clearPinFarState();
+    _lastGood = fix;
 
     // ---- 3. warm-up (strict fixes only; coarse fixes never wait)
     if (!_warmedUp && !coarse) {
@@ -467,17 +738,41 @@ class LocationFilterEngine {
         final sorted = [..._recentAccuracy]..sort();
         final median = sorted[sorted.length ~/ 2];
         if (acc > math.max(median * c.spikeFactor, c.spikeMinMeters)) {
-          return _reject(
-            FilterDecision.rejectedSpike,
-            fix,
-            'hAcc ${acc.toStringAsFixed(1)} m > ${c.spikeFactor}x median ${median.toStringAsFixed(1)} m',
-          );
+          // A spike run only counts while the fixes are consecutive: any fix that
+          // was consumed by another gate in between breaks it.
+          if (_spikeLastSeq >= 0 && _fixSeq - _spikeLastSeq != 1) _clearSpikeState();
+          _spikeLastSeq = _fixSeq;
+          _spikeRejects++;
+          _spikeBuffer.add(fix);
+          final keep = math.max(c.spikeAgreeFixes, 1);
+          while (_spikeBuffer.length > keep) {
+            _spikeBuffer.removeAt(0);
+          }
+          if (_spikeAgreed(fix, acc)) {
+            // A smooth accuracy rise rather than a lone spike: adopt the buffer
+            // as the new accuracy baseline instead of leaving the point behind.
+            _recentAccuracy
+              ..clear()
+              ..addAll(_spikeBuffer.map((f) => f.accuracy ?? c.fallbackAccuracyMeters));
+            _spikeBuffer.clear();
+            _spikeRejects = 0;
+          } else {
+            return _reject(
+              FilterDecision.rejectedSpike,
+              fix,
+              'hAcc ${acc.toStringAsFixed(1)} m > ${c.spikeFactor}x median ${median.toStringAsFixed(1)} m',
+            );
+          }
+        } else {
+          _clearSpikeState();
         }
       }
       _pushAccuracy(acc);
     }
 
     if (!c.ekfEnabled) {
+      final held = _startupHoldIfFar(fix, ts);
+      if (held != null) return held;
       final out = _finish(fix, null, coarse);
       return FilterResult(FilterDecision.accepted, fix, out);
     }
@@ -550,6 +845,8 @@ class LocationFilterEngine {
       // Doppler speed): restart on the newest fix with the trail's speed and heading.
       final trail = _movingTrail();
       if (trail != null) {
+        final held = _startupHoldIfFar(fix, ts);
+        if (held != null) return held;
         final re = _ekf.reinitAt(
           latitude: fix.latitude,
           longitude: fix.longitude,
@@ -568,6 +865,8 @@ class LocationFilterEngine {
         return FilterResult(FilterDecision.accepted, fix, _finish(fix, re, coarse), re);
       }
       if (_rejectBuffer.length >= c.maxConsecutiveRejections && _clusterAgrees(ts)) {
+        final held = _startupHoldIfFar(fix, ts);
+        if (held != null) return held;
         final centroid = _centroid(_rejectBuffer);
         final re = _ekf.reinitAt(
           latitude: centroid.$1,
@@ -579,6 +878,7 @@ class LocationFilterEngine {
         _inflation = 1;
         reinitCount++;
         _recent.clear();
+        if (c.odometerSkipReinitHop) _skipOdometerHop = true;
         return FilterResult(FilterDecision.accepted, fix, _finish(fix, re, coarse), re);
       }
       return _reject(
@@ -590,6 +890,8 @@ class LocationFilterEngine {
     }
     _rejectBuffer.clear();
     _inflation = 1;
+    final held = _startupHoldIfFar(fix, ts);
+    if (held != null) return held;
     return FilterResult(FilterDecision.accepted, fix, _finish(fix, step, coarse), step);
   }
 
@@ -608,10 +910,12 @@ class LocationFilterEngine {
       // GNSS Doppler says "moving" (hysteresis + consecutive fixes): walking / bike / car
       // leave the anchor at once, even while the fixes are still inside the exit radius.
       final speedExit = ic.anchorSpeedExitEnabled && motion.gnssMoving;
-      final trailExit = !outsideExit && !speedExit && _trailExit(ic, d, exitR, acc);
+      final trailExit = !outsideExit && !speedExit && _trailExit(ic, d, exitR, acc, fix, ts);
       if (trailExit) {
         trailExitCount++;
-        motion.onDisplacement(ts: ts); // the device is moving: leave low-power / still mode
+        // Resets the stop-timeout window when not yet still. Ignored once still
+        // (stationary lock): GNSS displacement cannot leave still by itself.
+        motion.onDisplacement(ts: ts);
       }
       if (outsideExit || speedExit || trailExit) {
         _trail.clear();
@@ -701,22 +1005,38 @@ class LocationFilterEngine {
 
   /// Feeds the outward-trail detector with the distance [d] of the newest fix from the anchor;
   /// true when the trail is long enough to leave the anchor.
-  bool _trailExit(IndoorConfig ic, double d, double exitR, double acc) {
+  bool _trailExit(IndoorConfig ic, double d, double exitR, double acc, LocationFix fix, int ts) {
     if (!ic.anchorTrailExitEnabled) return false;
     if (d <= exitR || acc > ic.anchorTrailMaxAccuracyMeters) {
       _trail.clear();
       return false;
     }
-    if (_trail.isNotEmpty && d - _trail.last < ic.anchorTrailMinStepMeters) {
+    final minStep = ic.anchorTrailScaleMinStep
+        ? math.max(ic.anchorTrailMinStepMeters, acc * ic.anchorTrailMinStepAccuracyFactor)
+        : ic.anchorTrailMinStepMeters;
+    if (_trail.isNotEmpty && d - _trail.last.d < minStep) {
       _trail
         ..clear()
-        ..add(d); // not moving outward: restart the trail from this fix
+        ..add(_TrailSample(d, ts, fix.latitude, fix.longitude));
       return false;
     }
-    _trail.add(d);
-    if (_trail.length >= ic.anchorTrailMinFixes) return true;
+    _trail.add(_TrailSample(d, ts, fix.latitude, fix.longitude));
     final n = _trail.length;
-    return n >= 2 && _trail[n - 1] - _trail[n - 2] >= ic.anchorTrailFarStepMeters;
+    final farStep = n >= 2 && _trail[n - 1].d - _trail[n - 2].d >= ic.anchorTrailFarStepMeters;
+    if (n < ic.anchorTrailMinFixes && !farStep) return false;
+    // Strict fallback: walking-pace, mostly straight path. A 2-4 m indoor creep
+    // (or a teleport) does not qualify.
+    var path = 0.0;
+    for (var i = 1; i < n; i++) {
+      path += haversineMeters(_trail[i - 1].lat, _trail[i - 1].lng, _trail[i].lat, _trail[i].lng);
+    }
+    final first = _trail.first, last = _trail.last;
+    final span = haversineMeters(first.lat, first.lng, last.lat, last.lng);
+    final dt = (last.ts - first.ts) / 1000.0;
+    if (dt <= 0 || path <= 0) return false;
+    if (span < 0.7 * path) return false;
+    if (span / dt < motion.config.gnssMovingSpeedMps) return false;
+    return true;
   }
 
   /// Collects the fixes that contradict the anchor (far from it, or refused by the EKF) and moves
@@ -851,6 +1171,11 @@ class LocationFilterEngine {
   }
 
   LocationFix _finish(LocationFix fix, EkfStep? step, bool coarse) {
+    // The first quality-path accept after a provisional pin also skips the hop.
+    if (_initialCoarseActive) {
+      _skipOdometerHop = true;
+      _initialCoarseActive = false;
+    }
     final ts = fix.timestamp.millisecondsSinceEpoch;
     final out = fix.copyWith(
       latitude: step?.latitude,
@@ -868,17 +1193,287 @@ class LocationFilterEngine {
       motionState: motion.state(ts).name,
       activity: motion.activity,
     );
-    _lastOutput = out;
-    return out;
+    _addOdometer(out, fix);
+    final done = _annotate(out, FilterDecision.accepted, raw: fix);
+    _sessionHasPublished = true;
+    _lastOutput = done;
+    return done;
+  }
+
+  /// Arms the lock-release gate (and the odometer skip-hop) on the first fix
+  /// after any wake out of the stationary lock ([FilterConfig.wakeReleaseGateOnAnyWake]).
+  ///
+  /// [wasLocked] is the lock state sampled *before* this fix updated the motion
+  /// tracker. Only a wake that actually leaves a still lock discards the hop: while
+  /// the phone is already driving, an IMU bump (speed bump, pothole) must not skip
+  /// real distance or hold the position (field run 2026-11-30 lost 220 m this way).
+  void _clearImuSecondSource() {
+    _imuSecondSourceRequired = false;
+    _imuSecondSourceMet = false;
+  }
+
+  void _pollImuSecondSource(LocationFix fix, int ts) {
+    if (!_imuSecondSourceRequired || _imuSecondSourceMet) return;
+    final src = motion.lastWakeSource;
+    if (src == 'activity' || src == 'doppler') {
+      _imuSecondSourceMet = true;
+      return;
+    }
+    if (motion.gnssMoving || motion.pendingMovingActivity != null || motion.activityMovingAt(ts)) {
+      _imuSecondSourceMet = true;
+      return;
+    }
+    if (_config.imuOnlyWakeConfirmOnUsableDoppler) {
+      final v = fix.speed;
+      if (v != null &&
+          v >= motion.config.gnssMovingSpeedMps &&
+          motion.config.isUsableDopplerSpeed(v, fix.speedAccuracy)) {
+        _imuSecondSourceMet = true;
+      }
+    }
+  }
+
+  bool _imuOnlyFarJumpBlocked(LocationFix fix, int ts, double acc) {
+    final c = _config;
+    if (!c.imuOnlyWakeSecondSourceEnabled || c.imuOnlyWakeConfirmMs <= 0) {
+      return false;
+    }
+    _pollImuSecondSource(fix, ts);
+    if (!_imuSecondSourceRequired || _imuSecondSourceMet) return false;
+    if (_pinHoldReleaseSatisfied(fix, ts, acc)) {
+      _imuSecondSourceMet = true;
+      return false;
+    }
+    final pin = _lastOutput ?? _lastGood;
+    if (pin == null) return false;
+    final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
+    final near = math.max(c.lockReleaseMinDistanceMeters, acc * c.lockReleaseAccuracyFactor);
+    return d > near;
+  }
+
+  void _armOnWake({required bool wasLocked, required int stillMsBefore}) {
+    final wc = motion.wakeCount;
+    if (wc < _wakeSeen) _wakeSeen = wc; // motion tracker was reset
+    if (wc == _wakeSeen) return;
+    _wakeSeen = wc;
+    final source = motion.lastWakeSource;
+    if (_config.imuOnlyWakeSecondSourceEnabled &&
+        _config.imuOnlyWakeConfirmMs > 0 &&
+        source == 'imu' &&
+        stillMsBefore >= _config.imuOnlyWakeMinStillMs) {
+      _imuSecondSourceRequired = true;
+      _imuSecondSourceMet = false;
+    } else if (source == 'activity' || source == 'doppler') {
+      _imuSecondSourceMet = true;
+    }
+    if (!_config.wakeReleaseGateOnAnyWake) return;
+    if (_config.lockReleaseSkipHopOnlyFromStill && !wasLocked) return;
+    // A displacement wake comes from a validated moving trail; a geofence wake
+    // already passed the large-radius checks (handled where it is taken).
+    if (source == 'displacement' || source == 'geofence') return;
+    _wakeSourceArmed = source;
+    if (_config.lockReleaseGateEnabled && (_lastOutput ?? _lastGood) != null) {
+      _releaseGateActive = true;
+      _clearReleaseState();
+    }
+    if (_config.odometerSkipLockReleaseHop) _skipOdometerHop = true;
+  }
+
+  void _resetOdometerWindow(LocationFix at) {
+    _odoAnchor = at;
+    _odoPending = 0;
+  }
+
+  void _clearPendingHop() {
+    _pendingHopMeters = 0;
+    _pendingHopPin = null;
+    _pendingHopRadius = 0;
+    _pendingHopConfirms = 0;
+  }
+
+  /// Distance currently held back by [FilterConfig.odometerConfirmLargeHop]
+  /// (0 when nothing is pending). Not yet part of [odometer].
+  double get pendingOdometerMeters => _pendingHopMeters;
+
+  void _addOdometer(LocationFix out, [LocationFix? raw]) {
+    final c = _config;
+    final pin = _pendingHopPin;
+    if (pin != null) {
+      final d = haversineMeters(pin.latitude, pin.longitude, out.latitude, out.longitude);
+      if (d <= _pendingHopRadius) {
+        // Back near where we were before the hop: it was a bad fix, not travel.
+        _clearPendingHop();
+      } else {
+        _pendingHopConfirms++;
+        if (_pendingHopConfirms >= c.odometerLargeHopConfirmFixes) {
+          _odometer += _pendingHopMeters;
+          _clearPendingHop();
+        }
+      }
+    }
+    final before = _odometer;
+    _largeHopPin = null;
+    _addOdometerCore(out, raw);
+    final hopPin = _largeHopPin;
+    _largeHopPin = null;
+    if (hopPin != null && c.odometerConfirmLargeHop && c.odometerLargeHopConfirmFixes > 0) {
+      final credited = _odometer - before;
+      if (credited > 0) {
+        _odometer = before;
+        _pendingHopMeters += credited;
+        _pendingHopPin = hopPin;
+        _pendingHopRadius = math.max(c.odometerSkipHopMaxMeters, _largeHopDist * 0.5);
+        _pendingHopConfirms = 0;
+      }
+    }
+  }
+
+  void _addOdometerCore(LocationFix out, [LocationFix? raw]) {
+    final c = _config;
+    final ts = out.timestamp.millisecondsSinceEpoch;
+    if (_skipOdometerHop) {
+      _skipOdometerHop = false;
+      final prevOut = _lastOutput;
+      // The skip exists to drop a residual indoor snap (tens of metres). A hop
+      // larger than the cap is credited only with recent motion evidence or a
+      // young pin ([FilterConfig.odometerSkipHopMaxPinAgeMs]).
+      final hopCap = c.odometerSkipHopMaxMeters;
+      var discard = hopCap <= 0;
+      if (!discard && prevOut != null) {
+        final hop = haversineMeters(
+          prevOut.latitude,
+          prevOut.longitude,
+          out.latitude,
+          out.longitude,
+        );
+        if (hop <= hopCap) {
+          discard = true;
+        } else {
+          final maxAge = c.odometerSkipHopMaxPinAgeMs;
+          if (maxAge >= 0) {
+            final age = ts - prevOut.timestamp.millisecondsSinceEpoch;
+            final young = maxAge > 0 && age <= maxAge;
+            final evidence = motion.hasRecentMotion(ts, withinMs: c.odometerMotionEvidenceWindowMs);
+            discard = !young && !evidence;
+          }
+          // maxAge < 0: 0.13.3 behaviour, any hop above the cap is credited.
+          if (!discard) {
+            _largeHopPin = prevOut;
+            _largeHopDist = hop;
+          }
+        }
+      }
+      if (discard) {
+        _resetOdometerWindow(out);
+        return;
+      }
+    }
+    final cap = c.odometerAccuracyThresholdMeters;
+    final acc = out.accuracy ?? double.infinity;
+    if (cap > 0 && acc > cap) return;
+    final prev = _lastOutput;
+    if (prev == null) {
+      _resetOdometerWindow(out);
+      return;
+    }
+    if (c.odometerHoldWhenDopplerStill && raw != null) {
+      final v = raw.speed;
+      // A reported speed below the still threshold is enough: parked hops often
+      // carry a poor speedAccuracy, which would fail isUsableDopplerSpeed and
+      // otherwise credit an 80 m snap. Pedestrian gaits are exempt.
+      if (v != null && v >= 0 && v < motion.config.gnssStillSpeedMps) {
+        final act = motion.activity;
+        final pedestrian = act != null && MotionTracker.isPedestrianActivity(act);
+        if (!pedestrian) {
+          _resetOdometerWindow(out);
+          return;
+        }
+      }
+    }
+    if (c.odometerRequireMotionEvidence) {
+      final state = motion.state(ts);
+      var evidence =
+          state == MotionState.unknown ||
+          (state == MotionState.moving &&
+              motion.hasRecentMotion(ts, withinMs: c.odometerMotionEvidenceWindowMs));
+      if (evidence &&
+          c.odometerVehicleNeedsSpeedOrImu &&
+          state == MotionState.moving &&
+          !_odometerVehicleEvidenceOk(raw, ts)) {
+        evidence = false;
+      }
+      if (!evidence) {
+        _resetOdometerWindow(out);
+        return;
+      }
+    }
+    var step = haversineMeters(prev.latitude, prev.longitude, out.latitude, out.longitude);
+    if (c.odometerDopplerConsistency && raw != null) {
+      final v = raw.speed;
+      final va = raw.speedAccuracy;
+      final usable =
+          v != null && v >= 0 && (va == null || motion.config.isUsableDopplerSpeed(v, va));
+      final dt = (ts - prev.timestamp.millisecondsSinceEpoch) / 1000.0;
+      if (usable && dt > 0) {
+        final limit = (v + (va ?? 0)) * dt + (raw.accuracy ?? out.accuracy ?? 0);
+        if (step > limit) step = limit;
+      }
+    }
+    final minNet = c.odometerMinNetDisplacementMeters;
+    if (minNet <= 0) {
+      _odometer += step;
+      return;
+    }
+    final anchor = _odoAnchor ??= prev;
+    _odoPending += step;
+    final net = haversineMeters(anchor.latitude, anchor.longitude, out.latitude, out.longitude);
+    final age = ts - anchor.timestamp.millisecondsSinceEpoch;
+    if (net >= minNet) {
+      var credit = age <= c.odometerNetWindowMs ? math.max(_odoPending, net) : net;
+      if (c.odometerDopplerConsistency && raw != null) {
+        final v = raw.speed;
+        final va = raw.speedAccuracy;
+        final usable =
+            v != null && v >= 0 && (va == null || motion.config.isUsableDopplerSpeed(v, va));
+        final dtA = age / 1000.0;
+        if (usable && dtA > 0) {
+          final limit = (v + (va ?? 0)) * dtA + (raw.accuracy ?? out.accuracy ?? 0);
+          if (credit > limit) credit = limit;
+        }
+      }
+      _odometer += credit;
+      _resetOdometerWindow(out);
+    } else if (age > c.odometerNetWindowMs) {
+      // Stale wandering around one spot: drop the path, keep the anchor.
+      _odoPending = 0;
+    }
+  }
+
+  /// Vehicle activity counts as odometer evidence only with IMU motion or
+  /// moving Doppler. Pedestrian gaits always count.
+  bool _odometerVehicleEvidenceOk(LocationFix? raw, int ts) {
+    final act = motion.activity;
+    if (act == null || !MotionTracker.isVehicleActivity(act)) return true;
+    if (MotionTracker.isPedestrianActivity(act)) return true;
+    final imu = motion.lastImuRms;
+    if (imu != null && imu >= motion.config.imuMotionRms) return true;
+    final v = raw?.speed;
+    final va = raw?.speedAccuracy;
+    if (v != null &&
+        v >= motion.config.gnssMovingSpeedMps &&
+        (va == null || motion.config.isUsableDopplerSpeed(v, va))) {
+      return true;
+    }
+    return false;
   }
 
   FilterResult _reject(FilterDecision d, LocationFix fix, String detail, [EkfStep? step]) {
-    return FilterResult(d, fix, null, step, _held(fix), detail);
+    return FilterResult(d, _annotate(fix, d), null, step, _held(fix, decision: d), detail);
   }
 
   /// Last good filtered fix, aged: accuracy = acc + k * sqrt(age s) unless the
   /// phone is anchored (stationary) where the position stays reliable.
-  LocationFix? _held(LocationFix fix) {
+  LocationFix? _held(LocationFix fix, {FilterDecision decision = FilterDecision.rejectedJump}) {
     final ic = _indoor;
     final base = _lastOutput;
     if (!ic.enabled || !ic.holdEnabled || base == null) return null;
@@ -889,27 +1484,521 @@ class LocationFilterEngine {
     if (age < 0 || (age > ic.holdMaxAgeMs && !(_anchored && base.stationary))) return null;
     final growth = base.stationary ? 0.0 : ic.holdAccuracyGrowth * math.sqrt(age / 1000.0);
     heldCount++;
-    return fix.copyWith(
-      latitude: base.latitude,
-      longitude: base.longitude,
-      accuracy: (base.accuracy ?? 0) + growth,
-      speed: base.stationary ? 0 : base.speed,
-      bearing: base.bearing,
+    return _annotate(
+      fix.copyWith(
+        latitude: base.latitude,
+        longitude: base.longitude,
+        accuracy: (base.accuracy ?? 0) + growth,
+        speed: base.stationary ? 0 : base.speed,
+        bearing: base.bearing,
+        filtered: true,
+        rawLatitude: fix.latitude,
+        rawLongitude: fix.longitude,
+        rawAccuracy: fix.accuracy,
+        quality: FixQuality.held,
+        ageMs: age,
+        stationary: base.stationary || motion.state(ts) == MotionState.still,
+        motionState: motion.state(ts).name,
+        activity: motion.activity,
+      ),
+      decision,
+      raw: fix,
+    );
+  }
+
+  FilterResult? _tryInitialCoarse(LocationFix fix, int ts, double acc, FilterDecision gate) {
+    if (!_config.initialFixEnabled || _lastOutput != null) return null;
+    if (_config.initialFixOnlyAtSessionStart && _sessionHasPublished) return null;
+    final start = _sessionStartMs ?? ts;
+    if (ts - start > _config.initialFixTimeoutMs) return null;
+    if (!_isSoftGate(gate)) return null;
+    if (acc > _config.initialFixMaxAccuracyMeters) return null;
+    return _publishInitial(fix, ts, FilterDecision.initialCoarse);
+  }
+
+  bool _shouldRefineInitial(double acc) {
+    if (!_config.initialFixEnabled || !_initialCoarseActive || _lastOutput == null) {
+      return false;
+    }
+    if (acc.isInfinite) return false;
+    return acc <= _config.initialFixRefineAccuracyMeters;
+  }
+
+  FilterResult _publishInitial(LocationFix fix, int ts, FilterDecision decision) {
+    final acc = fix.accuracy ?? _config.fallbackAccuracyMeters;
+    final asCoarse = decision == FilterDecision.initialCoarse;
+    if (_config.ekfEnabled) {
+      _ekf.reinitAt(
+        latitude: fix.latitude,
+        longitude: fix.longitude,
+        accuracy: acc,
+        timestampMs: ts,
+        speed: fix.speed,
+        speedAccuracy: fix.speedAccuracy,
+        bearing: fix.bearing,
+      );
+    }
+    if (_anchored) {
+      _anchorLat = fix.latitude;
+      _anchorLng = fix.longitude;
+      _outside = 0;
+      _trail.clear();
+    }
+    _startupHoldOrigin = null;
+    _skipOdometerHop = true;
+    _warmedUp = true;
+    _initialCoarseActive = asCoarse;
+    final out = fix.copyWith(
       filtered: true,
       rawLatitude: fix.latitude,
       rawLongitude: fix.longitude,
       rawAccuracy: fix.accuracy,
-      quality: FixQuality.held,
-      ageMs: age,
-      stationary: base.stationary,
+      quality: asCoarse ? FixQuality.coarse : _quality(fix, false),
+      ageMs: 0,
+      stationary: _anchored || motion.isStationaryLocked,
       motionState: motion.state(ts).name,
       activity: motion.activity,
+    );
+    _addOdometer(out, fix);
+    final done = _annotate(out, decision, raw: fix);
+    _sessionHasPublished = true;
+    _lastOutput = done;
+    if (!asCoarse) _lastGood = fix;
+    final label = asCoarse
+        ? 'initial coarse fix: hAcc ${acc.toStringAsFixed(1)} m (provisional, not odometered)'
+        : 'initial pin refined to hAcc ${acc.toStringAsFixed(1)} m (hop not odometered)';
+    return FilterResult(decision, _annotate(fix, decision), done, null, null, label);
+  }
+
+  /// Hold an otherwise-accepted fix that has already left the first published
+  /// cluster while start-in-still is still pending. Same-spot / near-origin
+  /// fixes fall through so warm-up and the fast-anchor path can finish.
+  bool _startupHoldFar(LocationFix fix, int ts) {
+    if (!motion.shouldStartupHold(ts)) {
+      _startupHoldOrigin = null;
+      return false;
+    }
+    _startupHoldOrigin ??= _lastOutput ?? _lastGood;
+    final origin = _startupHoldOrigin;
+    if (origin == null) return false;
+    final r = _config.lockReleaseMinDistanceMeters;
+    return haversineMeters(origin.latitude, origin.longitude, fix.latitude, fix.longitude) > r;
+  }
+
+  FilterResult? _startupHoldIfFar(LocationFix fix, int ts) {
+    if (!_startupHoldFar(fix, ts)) return null;
+    return _pin(
+      fix,
+      decision: FilterDecision.startupHold,
+      detail: 'startup hold: waiting for still or motion',
+    );
+  }
+
+  bool _shouldPin(int ts) => motion.config.stationaryLockEnabled && motion.isStationaryLocked;
+
+  /// Re-emit the last published point; do not let this raw fix move the output.
+  FilterResult _pin(
+    LocationFix fix, {
+    FilterDecision decision = FilterDecision.pinned,
+    String detail = 'stationary lock: position pinned',
+  }) {
+    final held = _held(fix, decision: decision);
+    if (held == null && _lastOutput != null) {
+      // Hold disabled or expired: still pin by copying the last output.
+      final ts = fix.timestamp.millisecondsSinceEpoch;
+      final pin = _annotate(
+        _lastOutput!.copyWith(
+          timestamp: fix.timestamp,
+          rawLatitude: fix.latitude,
+          rawLongitude: fix.longitude,
+          rawAccuracy: fix.accuracy,
+          quality: FixQuality.held,
+          ageMs: ts - _lastOutput!.timestamp.millisecondsSinceEpoch,
+          stationary: true,
+          motionState: motion.state(ts).name,
+          activity: motion.activity,
+        ),
+        decision,
+        raw: fix,
+      );
+      return FilterResult(decision, _annotate(fix, decision), null, null, pin, detail);
+    }
+    // Pin or startup hold with no published point yet: accept this first good
+    // fix as the origin, then later raws are held against it.
+    if (held == null && _lastOutput == null) {
+      final first = _finish(fix, null, (fix.accuracy ?? 0) > _config.degradedAccuracyMeters);
+      return FilterResult(decision, _annotate(fix, decision), first, null, null, detail);
+    }
+    return FilterResult(decision, _annotate(fix, decision), null, null, held, detail);
+  }
+
+  bool _releaseSatisfied(LocationFix fix, int ts, double acc) {
+    final pin = _lastOutput ?? _lastGood;
+    if (pin == null) return true;
+    final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
+    final near = math.max(
+      _config.lockReleaseMinDistanceMeters,
+      acc * _config.lockReleaseAccuracyFactor,
+    );
+    if (d <= near) {
+      if (_config.pinPublishedWhileLocked) {
+        // Still at the pin: keep holding it. A consistent trail, the vehicle
+        // fast path, or a pin-hold release (distance / max-hold / IMU) can
+        // still release from here (fall through).
+      } else {
+        _clearReleaseState();
+        return true;
+      }
+    }
+    if (_pinHoldReleaseSatisfied(fix, ts, acc)) {
+      _clearReleaseState();
+      return true;
+    }
+    if (_config.lockReleaseVehicleFastWake && _fastVehicleRelease(fix, ts, acc)) {
+      _clearReleaseState();
+      return true;
+    }
+    final maxMps = _config.maxImpliedSpeedMps > 0
+        ? _config.maxImpliedSpeedMps
+        : _config.maxSpeedKmh / 3.6;
+    final minMps = motion.config.gnssMovingSpeedMps > 0 ? motion.config.gnssMovingSpeedMps : 0.7;
+    // Prefer the trail, but a stale trail is treated as empty so its fix is not
+    // dropped. With `lockReleaseFromPreviousRaw` off this measures from the pin
+    // (0.13.1 behaviour); with it on, from the previous raw fix (or a seed).
+    LocationFix? prev;
+    final fromPrevRaw = _config.lockReleaseFromPreviousRaw;
+    if (_releaseTrail.isNotEmpty) {
+      final last = _releaseTrail.last;
+      if (ts - last.timestamp.millisecondsSinceEpoch > _config.lockReleasePrevRawMaxAgeMs) {
+        _releaseTrail.clear();
+        prev = fromPrevRaw ? (_prevRawForRelease(ts) ?? _seedForRelease(ts)) : pin;
+        if (prev == null) {
+          _releaseSeed = fix; // seed only, not a valid step
+          return false;
+        }
+      } else {
+        prev = last;
+      }
+    } else {
+      prev = fromPrevRaw ? (_prevRawForRelease(ts) ?? _seedForRelease(ts)) : pin;
+      if (prev == null) {
+        // A seed is never a valid step, so the trail still needs the full
+        // lockReleaseMinFixes valid steps.
+        _releaseSeed = fix;
+        return false;
+      }
+    }
+    final dt = (ts - prev.timestamp.millisecondsSinceEpoch) / 1000.0;
+    // Out-of-order fixes keep the trail: the next fix still measures from it.
+    if (dt <= 0) return false;
+    final step = haversineMeters(prev.latitude, prev.longitude, fix.latitude, fix.longitude);
+    final implied = step / dt;
+    if (implied < minMps || implied > maxMps) {
+      _clearReleaseState();
+      return false;
+    }
+    _releaseTrail.add(fix);
+    return _releaseTrail.length >= _config.lockReleaseMinFixes;
+  }
+
+  /// The previous raw fix, when it is a valid reference for a release step:
+  /// option enabled, accuracy within [FilterConfig.lockReleaseMaxAccuracyMeters]
+  /// and age within [FilterConfig.lockReleasePrevRawMaxAgeMs]. Never the fix
+  /// currently being processed (`process()` assigns `_prevRawFix` before the gate).
+  LocationFix? _prevRawForRelease(int ts) {
+    if (!_config.lockReleaseFromPreviousRaw) return null;
+    final p = _prevRawFix;
+    if (p == null) return null;
+    return _releaseRefUsable(p, ts) ? p : null;
+  }
+
+  /// The seed captured earlier in this release attempt, when it is still a valid
+  /// reference (accuracy + age). null means "seed this fix instead".
+  LocationFix? _seedForRelease(int ts) {
+    final seed = _releaseSeed;
+    if (seed == null) return null;
+    return _releaseRefUsable(seed, ts) ? seed : null;
+  }
+
+  /// true when [p] can be the previous point of a release step: accuracy within
+  /// [FilterConfig.lockReleaseMaxAccuracyMeters] and age within
+  /// [FilterConfig.lockReleasePrevRawMaxAgeMs].
+  bool _releaseRefUsable(LocationFix p, int ts) {
+    final a = p.accuracy ?? double.infinity;
+    if (a > _config.lockReleaseMaxAccuracyMeters) return false;
+    final age = ts - p.timestamp.millisecondsSinceEpoch;
+    return age >= 0 && age <= _config.lockReleasePrevRawMaxAgeMs;
+  }
+
+  /// Fast vehicle release from Doppler. `speedAccuracy` <= 0 is treated as missing
+  /// (many Android plugins send 0 instead of null), so `speed >= factor * 0` cannot
+  /// pass falsely. A soft veto applies while the OS still says still and the IMU is
+  /// quiet, but only when Doppler is weak, so a real departure is not delayed.
+  bool _fastVehicleRelease(LocationFix fix, int ts, double acc) {
+    if (acc > _config.lockReleaseMaxAccuracyMeters) {
+      _clearFastStreak();
+      return false;
+    }
+    final v = fix.speed;
+    final va = (fix.speedAccuracy != null && fix.speedAccuracy! > 0) ? fix.speedAccuracy : null;
+    final act = motion.activity;
+    // Doppler is weak when speedAccuracy is missing or the speed is below ~2 sigma.
+    final weak = va == null || v == null || v < 2 * _config.lockReleaseFastSpeedAccFactor * va;
+    if (weak && act != null && (act == 'still' || act == 'stationary') && motion.imuStill) {
+      _clearFastStreak();
+      return false;
+    }
+    if (v == null || v < _config.lockReleaseFastSpeedMps) {
+      _clearFastStreak();
+      return false;
+    }
+    final usable = va == null || v >= _config.lockReleaseFastSpeedAccFactor * va;
+    if (!usable) {
+      _clearFastStreak();
+      return false;
+    }
+    if (_fastLastTs != null && ts - _fastLastTs! > _config.lockReleaseFastMaxGapMs) {
+      _fastDopplerStreak = 0;
+    }
+    _fastDopplerStreak++;
+    _fastLastTs = ts;
+    if (va == null) {
+      // No speed accuracy: always require the full streak (no activity shortcut).
+      return _fastDopplerStreak >= _config.lockReleaseFastMinFixes;
+    }
+    if (_fastDopplerStreak >= _config.lockReleaseFastMinFixes) return true;
+    return act != null && MotionTracker.isVehicleActivity(act);
+  }
+
+  void _clearFastStreak() {
+    _fastDopplerStreak = 0;
+    _fastLastTs = null;
+  }
+
+  /// Clears the release trail, its seed and the fast-path streak. Called on every
+  /// path that ends a release attempt (reset, gap, near / fast / trail release and
+  /// an invalid implied step), so a leftover seed cannot leak into the next cycle.
+  void _clearReleaseState() {
+    _releaseTrail.clear();
+    _releaseSeed = null;
+    _clearFastStreak();
+    // Pin-far streaks are not cleared here: an invalid trail step must not
+    // wipe a distance / max-hold / IMU release that is still accumulating.
+  }
+
+  void _clearPinFarState() {
+    _pinFarStreak = 0;
+    _pinFarSince = null;
+    _pinImuFarStreak = 0;
+    _pinFarSeq = -1;
+  }
+
+  double _pinDistanceRadius(double acc) {
+    final c = _config;
+    return math.max(c.pinDistanceReleaseMeters, acc * c.pinDistanceReleaseAccuracyFactor);
+  }
+
+  void _updatePinFarState(LocationFix fix, int ts, double acc) {
+    if (_pinFarSeq == _fixSeq) return;
+    _pinFarSeq = _fixSeq;
+    final pin = _lastOutput ?? _lastGood;
+    if (pin == null) {
+      _clearPinFarState();
+      return;
+    }
+    final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
+    final farR = _pinDistanceRadius(acc);
+    if (d <= farR) {
+      _pinFarStreak = 0;
+      _pinFarSince = null;
+    } else {
+      _pinFarStreak++;
+      _pinFarSince ??= ts;
+    }
+    final near = math.max(
+      _config.lockReleaseMinDistanceMeters,
+      acc * _config.lockReleaseAccuracyFactor,
+    );
+    final rms = fix.imuRms ?? 0;
+    if (d > near && rms >= motion.config.imuMotionRms) {
+      _pinImuFarStreak++;
+    } else {
+      _pinImuFarStreak = 0;
+    }
+  }
+
+  /// Distance, max-hold, or IMU-sustained release while [FilterConfig.pinPublishedWhileLocked]
+  /// is holding the published point. Does not require Doppler or activity agreement.
+  bool _pinHoldReleaseSatisfied(LocationFix fix, int ts, double acc) {
+    if (!_config.pinPublishedWhileLocked) return false;
+    _updatePinFarState(fix, ts, acc);
+    final c = _config;
+    if (c.pinDistanceReleaseEnabled &&
+        c.pinDistanceReleaseMinFixes > 0 &&
+        _pinFarStreak >= c.pinDistanceReleaseMinFixes) {
+      return true;
+    }
+    if (c.pinMaxHoldMs > 0 && _pinFarSince != null && ts - _pinFarSince! >= c.pinMaxHoldMs) {
+      return true;
+    }
+    if (c.pinImuReleaseEnabled &&
+        c.pinImuReleaseMinFixes > 0 &&
+        _pinImuFarStreak >= c.pinImuReleaseMinFixes) {
+      return true;
+    }
+    if (_farDopplerRelease(fix, ts, acc)) return true;
+    return false;
+  }
+
+  /// Usable Doppler at or above [FilterConfig.lockReleaseFastSpeedMps] and at
+  /// least [FilterConfig.lockReleaseFarDopplerMeters] from the published pin.
+  bool _farDopplerRelease(LocationFix fix, int ts, double acc) {
+    final minD = _config.lockReleaseFarDopplerMeters;
+    if (minD <= 0 || !_config.lockReleaseVehicleFastWake) return false;
+    final v = fix.speed;
+    if (v == null || v < _config.lockReleaseFastSpeedMps) return false;
+    if (!motion.config.isUsableDopplerSpeed(v, fix.speedAccuracy)) return false;
+    final pin = _lastOutput ?? _lastGood;
+    if (pin == null) return false;
+    final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
+    return d >= minD;
+  }
+
+  /// Wake a still lock on a far, usable Doppler fix (see [_farDopplerRelease]).
+  void _maybeFarDopplerWake(LocationFix fix, int ts) {
+    if (!motion.isStationaryLocked) return;
+    final acc = fix.accuracy ?? 0;
+    if (_farDopplerRelease(fix, ts, acc)) {
+      motion.onFarDopplerWake(ts: ts);
+    }
+  }
+
+  /// Large-radius fallback when activity recognition is unavailable or silent.
+  /// Requires a plausible implied speed from the pinned point (not a teleport)
+  /// and [MotionConfig.stationaryRadiusMinFixes] consecutive fixes beyond the radius.
+  void _maybeGeofenceWake(LocationFix fix, int ts, double acc) {
+    if (!motion.geofenceFallbackAllowed(ts) || _geofenceBlocked) {
+      if (!motion.geofenceFallbackAllowed(ts)) _geofenceFar = 0;
+      if (_geofenceBlocked) _geofenceFar = 0;
+      return;
+    }
+    final pin = _lastOutput ?? _lastGood;
+    if (pin == null) {
+      _geofenceFar = 0;
+      return;
+    }
+    final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
+    final cap = motion.config.stationaryRadiusMeters;
+    if (d <= cap) {
+      _geofenceFar = 0;
+      return;
+    }
+    final maxMps = _config.maxImpliedSpeedMps > 0
+        ? _config.maxImpliedSpeedMps
+        : _config.maxSpeedKmh / 3.6;
+    final prev = _prevRawFix;
+    if (prev != null) {
+      final stepDt = (ts - prev.timestamp.millisecondsSinceEpoch) / 1000.0;
+      if (stepDt > 0) {
+        final step = haversineMeters(prev.latitude, prev.longitude, fix.latitude, fix.longitude);
+        // A single raw sample that teleports cannot take the geofence fallback.
+        if (step / stepDt > maxMps) {
+          _geofenceFar = 0;
+          // A teleport on the way to a far cluster cannot later count as a
+          // slow drive from the last time we were at the pin.
+          _geofenceBlocked = true;
+          return;
+        }
+      }
+    }
+    final pinTs = _lastNearPinTs ?? pin.timestamp.millisecondsSinceEpoch;
+    final dt = (ts - pinTs) / 1000.0;
+    if (dt <= 0) {
+      _geofenceFar = 0;
+      return;
+    }
+    final implied = d / dt;
+    // Overall motion from the last time we were at the pin (not a stale
+    // published timestamp after a teleport already happened).
+    if (implied > maxMps || implied < motion.config.gnssMovingSpeedMps) {
+      _geofenceFar = 0;
+      return;
+    }
+    final accCap = _config.odometerAccuracyThresholdMeters;
+    if (accCap > 0 && acc > accCap) return; // not usable, keep the run
+    _geofenceFar++;
+    if (_geofenceFar >= motion.config.stationaryRadiusMinFixes) {
+      _geofenceFar = 0;
+      _anchored = false;
+      _outside = 0;
+      _trail.clear();
+      _ekf.reinitAt(
+        latitude: fix.latitude,
+        longitude: fix.longitude,
+        accuracy: acc,
+        timestampMs: ts,
+        speed: fix.speed,
+        speedAccuracy: fix.speedAccuracy,
+        bearing: fix.bearing,
+      );
+      motion.onGeofenceExit(ts: ts);
+    }
+  }
+
+  LocationFix _annotate(LocationFix fix, FilterDecision decision, {LocationFix? raw}) {
+    final src = raw ?? fix;
+    return fix.copyWith(
+      activity: motion.activity ?? fix.activity,
+      activityConfidence: motion.activityConfidence ?? fix.activityConfidence,
+      distanceToAnchor: distanceFromAnchor(src),
+      leavingAnchor: leavingAnchor,
+      filterDecision: decision.name,
+      odometer: _odometer,
+      wakeSource: motion.currentWakeSource(fix.timestamp.millisecondsSinceEpoch),
     );
   }
 
   void _pushAccuracy(double a) {
     _recentAccuracy.add(a);
     if (_recentAccuracy.length > 10) _recentAccuracy.removeAt(0);
+  }
+
+  void _clearSpikeState() {
+    _spikeBuffer.clear();
+    _spikeRejects = 0;
+    _spikeLastSeq = -1;
+  }
+
+  /// true when a run of spike-rejected fixes should be accepted: either
+  /// [FilterConfig.spikeAgreeFixes] consecutive fixes agree in accuracy **and**
+  /// move plausibly (a smooth accuracy rise, not a position hop), or the rejection
+  /// streak outlasted [FilterConfig.spikeMaxConsecutiveRejects] (a steadily rising
+  /// accuracy never agrees). Every candidate must stay within
+  /// [FilterConfig.spikeAgreeMaxAccuracyMeters], so a stable indoor 50 m cluster is
+  /// never accepted just because it agrees.
+  bool _spikeAgreed(LocationFix fix, double acc) {
+    final c = _config;
+    if (acc > c.spikeAgreeMaxAccuracyMeters) return false;
+    if (c.spikeMaxConsecutiveRejects > 0 && _spikeRejects > c.spikeMaxConsecutiveRejects) {
+      return true;
+    }
+    if (c.spikeAgreeFixes <= 0 || _spikeBuffer.length < c.spikeAgreeFixes) return false;
+    final accs = [for (final f in _spikeBuffer) f.accuracy ?? double.infinity];
+    if (accs.any((a) => a > c.spikeAgreeMaxAccuracyMeters)) return false;
+    final lo = accs.reduce(math.min);
+    final hi = accs.reduce(math.max);
+    if (lo <= 0 || hi / lo > c.spikeAgreeRatio) return false;
+    final maxMps = c.maxImpliedSpeedMps > 0 ? c.maxImpliedSpeedMps : c.maxSpeedKmh / 3.6;
+    final minMps = motion.config.gnssMovingSpeedMps > 0 ? motion.config.gnssMovingSpeedMps : 0.7;
+    for (var i = 1; i < _spikeBuffer.length; i++) {
+      final a = _spikeBuffer[i - 1];
+      final b = _spikeBuffer[i];
+      final dt = (b.timestamp.millisecondsSinceEpoch - a.timestamp.millisecondsSinceEpoch) / 1000.0;
+      if (dt <= 0) return false;
+      final v = haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude) / dt;
+      if (v < minMps || v > maxMps) return false;
+    }
+    return true;
   }
 }
 
@@ -919,4 +2008,12 @@ class _Sample {
   final double lng;
   final double acc;
   final int ts;
+}
+
+class _TrailSample {
+  const _TrailSample(this.d, this.ts, this.lat, this.lng);
+  final double d;
+  final int ts;
+  final double lat;
+  final double lng;
 }

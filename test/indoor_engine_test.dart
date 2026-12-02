@@ -106,8 +106,11 @@ void main() {
     test('gap does not reset warm-up/EKF while the IMU says still', () {
       warm(imu: imuStill);
       final r = engine.process(fixWith(300, accuracy: 6, imu: imuStill));
-      expect(r.decision, FilterDecision.accepted); // not warmingUp
+      // A long still gap keeps warm-up / the EKF; the stationary lock re-emits the
+      // last published point instead of a new accepted fix.
+      expect(r.decision, FilterDecision.pinned);
       expect(engine.isWarmedUp, isTrue);
+      expect(r.emitted, isNotNull);
     });
 
     test('gap still resets when the phone moved', () {

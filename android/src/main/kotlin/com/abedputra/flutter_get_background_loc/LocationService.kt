@@ -2,6 +2,7 @@ package com.abedputra.flutter_get_background_loc
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -56,6 +57,10 @@ class LocationService : Service() {
         const val ACTION_START = "com.abedputra.flutter_get_background_loc.START"
         const val ACTION_STOP = "com.abedputra.flutter_get_background_loc.STOP"
         const val ACTION_UPDATE = "com.abedputra.flutter_get_background_loc.UPDATE"
+
+        /** Fired by AlarmManager when the still/balanced silence probe is due. */
+        const val ACTION_STILL_PROBE = "com.abedputra.flutter_get_background_loc.STILL_PROBE"
+        private const val RC_STILL_PROBE = 4245
         private const val NOTIFICATION_ID = 47_811
 
         @Volatile var isRunning = false; private set
@@ -74,10 +79,21 @@ class LocationService : Service() {
          * Switches fused priority (balanced while STILL, high otherwise). Called
          * from the background isolate. Returns false when not applicable.
          */
-        fun setPriority(balanced: Boolean, intervalMs: Long, minDistanceMeters: Float): Boolean {
+        fun setPriority(
+            balanced: Boolean,
+            intervalMs: Long,
+            minDistanceMeters: Float,
+            probeBackoffActive: Boolean? = null,
+            probeIntervalMs: Long? = null,
+        ): Boolean {
             val svc = instance ?: return false
             val h = svc.handler ?: return false
-            h.post { svc.applyPriority(balanced, intervalMs, minDistanceMeters) }
+            h.post {
+                if (probeBackoffActive != null || probeIntervalMs != null) {
+                    svc.setProbeBackoff(probeBackoffActive, probeIntervalMs)
+                }
+                svc.applyPriority(balanced, intervalMs, minDistanceMeters)
+            }
             return true
         }
 
@@ -203,6 +219,8 @@ class LocationService : Service() {
     /** Balanced-power request: still / anchored low power, or the `balanced` base priority (power saver). */
     /** A high-accuracy probe is temporarily overriding the balanced (low-power) request. */
     private var probing = false
+    @Volatile private var probeBackoffActive = false
+    @Volatile private var currentProbeIntervalMs = 0L
     /** Balanced request actually registered right now (false during a probe). */
     private val lowPowerNow get() = balancedPriority && !probing
     private val useBalanced get() = lowPowerNow || config.priority == "balanced"
@@ -225,13 +243,14 @@ class LocationService : Service() {
     private val silenceProbe = object : Runnable {
         override fun run() {
             val h = handler ?: return
-            val every = config.stillProbeIntervalMs
+            val every = effectiveProbeIntervalMs()
             if (!isRunning || !balancedPriority || probing || every <= 0 || !locationEnabled) return
             val since = SystemClock.elapsedRealtime() - lastFixElapsed
             if (since < every) { h.postDelayed(this, every - since); return }
             probing = true
             reRegisterRequest()
-            EventBus.status("stillProbe", "No fix for ${since / 1000}s in low power, high-accuracy probe for ${config.stillProbeDurationMs / 1000}s")
+            val next = nextProbeIntervalLocked()
+            EventBus.status("stillProbe", "No fix for ${since / 1000}s in low power, high-accuracy probe for ${config.stillProbeDurationMs / 1000}s (intervalMs=$every, nextIntervalMs=$next)")
             h.postDelayed(probeEnd, config.stillProbeDurationMs)
         }
     }
@@ -246,16 +265,115 @@ class LocationService : Service() {
         }
     }
 
+    private fun effectiveProbeIntervalMs(): Long {
+        if (config.stillProbeIntervalMs <= 0) return 0L
+        if (currentProbeIntervalMs <= 0) currentProbeIntervalMs = config.stillProbeIntervalMs
+        return currentProbeIntervalMs
+    }
+
+    private fun nextProbeIntervalLocked(): Long {
+        val base = config.stillProbeIntervalMs
+        if (base <= 0) return 0L
+        if (!config.stillProbeBackoffEnabled || !probeBackoffActive) {
+            currentProbeIntervalMs = base
+            return currentProbeIntervalMs
+        }
+        val start = if (currentProbeIntervalMs > 0) currentProbeIntervalMs else base
+        val doubled = start * 2
+        val cap = maxOf(base, config.stillProbeMaxIntervalMs)
+        currentProbeIntervalMs = doubled.coerceAtMost(cap).coerceAtLeast(base)
+        return currentProbeIntervalMs
+    }
+
+    private fun setProbeBackoff(active: Boolean?, intervalMs: Long?) {
+        if (active != null) {
+            if (probeBackoffActive && !active) {
+                currentProbeIntervalMs = config.stillProbeIntervalMs
+            }
+            probeBackoffActive = active
+        }
+        if (intervalMs != null && intervalMs >= 0) {
+            currentProbeIntervalMs = if (intervalMs == 0L) config.stillProbeIntervalMs else intervalMs
+        }
+        if (!probeBackoffActive) currentProbeIntervalMs = config.stillProbeIntervalMs
+    }
+
     private fun scheduleSilenceProbe() {
         val h = handler ?: return
         h.removeCallbacks(silenceProbe)
-        if (balancedPriority && config.stillProbeIntervalMs > 0) h.postDelayed(silenceProbe, config.stillProbeIntervalMs)
+        val every = effectiveProbeIntervalMs()
+        if (balancedPriority && every <= 0) return
+        // Handler: fires on time while the CPU is awake (no alarm wake-up cost).
+        h.postDelayed(silenceProbe, every)
+        // AlarmManager: postDelayed is deferred while the device dozes. A field run
+        // (2026-11-30, 4.6 h parked indoors) showed probes firing after 875/733/546 s
+        // and one 50-minute gap with a 120 s interval. setAndAllowWhileIdle wakes the
+        // CPU so the probe actually runs; it is cancelled as soon as a fix arrives.
+        armProbeAlarm(every)
     }
+
+    private fun armProbeAlarm(delayMs: Long) {
+        val am = getSystemService(AlarmManager::class.java) ?: return
+        val at = SystemClock.elapsedRealtime() + delayMs
+        // Drop any 0.13.3 service-targeted alarm so a stale getService PI cannot
+        // start this service cold after an upgrade.
+        runCatching { am.cancel(probeServiceAlarmIntent()) }
+        val pi = probeBroadcastAlarmIntent()
+        val useExact = config.stillProbeUseExactAlarm && RestartScheduler.canScheduleExactAlarms(this)
+        runCatching {
+            if (useExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            }
+        }.onFailure { first ->
+            if (useExact) {
+                // Exact alarm denied at runtime: fall back to the inexact Doze-safe API.
+                runCatching {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+                }.onFailure { Log.w("FgblProbe", "cannot arm still probe: ${it.message}") }
+            } else {
+                Log.w("FgblProbe", "cannot arm still probe: ${first.message}")
+            }
+        }
+    }
+
+    private fun cancelProbeAlarm() {
+        val am = getSystemService(AlarmManager::class.java) ?: return
+        runCatching { am.cancel(probeBroadcastAlarmIntent()) }
+        runCatching { am.cancel(probeServiceAlarmIntent()) }
+    }
+
+    /** 0.13.4+: AlarmManager delivers to [StillProbeReceiver], not this service. */
+    private fun probeBroadcastAlarmIntent(): PendingIntent = PendingIntent.getBroadcast(
+        this,
+        RC_STILL_PROBE,
+        Intent(this, StillProbeReceiver::class.java).setAction(ACTION_STILL_PROBE),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** 0.13.3 used getService; kept so [cancelProbeAlarm] can drop a leftover alarm. */
+    private fun probeServiceAlarmIntent(): PendingIntent = PendingIntent.getService(
+        this,
+        RC_STILL_PROBE,
+        Intent(this, LocationService::class.java).setAction(ACTION_STILL_PROBE),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     private fun cancelSilenceProbe() {
         handler?.removeCallbacks(silenceProbe)
         handler?.removeCallbacks(probeEnd)
+        cancelProbeAlarm()
         probing = false
+    }
+
+    /// Runs the silence probe now (the alarm fired while the CPU was asleep).
+    private fun runSilenceProbeNow() {
+        val h = handler ?: return
+        h.removeCallbacks(silenceProbe)
+        if (!isRunning || !balancedPriority || probing || !locationEnabled) return
+        if (effectiveProbeIntervalMs() <= 0) return
+        silenceProbe.run()
     }
 
     private fun reRegisterRequest() {
@@ -284,7 +402,12 @@ class LocationService : Service() {
                 startLocationUpdates()
                 lastFixElapsed = SystemClock.elapsedRealtime()
             }
-            if (config.activityRecognition) ActivityMonitor.watchdog(this@LocationService, config.activityWatchdogMs)
+            if (config.activityRecognition) ActivityMonitor.watchdog(
+                this@LocationService,
+                config.activityWatchdogMs,
+                config.activityWatchdogBackoffEnabled,
+                config.activityWatchdogMaxMs,
+            )
             // Slide the keep-alive restart alarm forward (it must only fire if this process dies).
             val ka = config.restart.keepAliveMs
             if (ka > 0 && SystemClock.elapsedRealtime() - keepAliveArmedAt > ka / 3) {
@@ -313,6 +436,9 @@ class LocationService : Service() {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_STILL_PROBE) {
+            return handleStillProbeCommand()
         }
         // 1. Promote to the foreground FIRST (Android kills the app ~10 s after
         //    startForegroundService() otherwise). Uses the config loaded in onCreate.
@@ -347,6 +473,45 @@ class LocationService : Service() {
             }
         } catch (t: Throwable) {
             Log.e("FlutterGetBackgroundLoc", "Service start failed", t)
+            EventBus.error("startFailed", "${t.javaClass.simpleName}: ${t.message}")
+            return START_NOT_STICKY.also { stopSelf() }
+        }
+        return START_STICKY
+    }
+
+    /**
+     * ACTION_STILL_PROBE from [StillProbeReceiver] (or a leftover 0.13.3
+     * service-targeted alarm). Always reach startForeground before doing work
+     * when tracking should still be running, so a process-death restart is not
+     * killed on Android 8+ for missing startForeground.
+     */
+    private fun handleStillProbeCommand(): Int {
+        val shouldTrack = isRunning || ConfigStore.wasRunning(this)
+        if (!shouldTrack) {
+            // Stale alarm after the user stopped: do not stay alive. If this is a
+            // newly created instance (startForegroundService / getService), promote
+            // first so Android does not kill the process, then stop.
+            if (!isRunning) promoteToForeground()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!promoteToForeground()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            if (!hasLocationPermission()) {
+                EventBus.error("permissionDenied", "ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION not granted")
+                ConfigStore.setWasRunning(this, false)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ConfigStore.setWasRunning(this, true)
+            if (!isRunning) startTracking()
+            runSilenceProbeNow()
+        } catch (t: Throwable) {
+            Log.e("FlutterGetBackgroundLoc", "Still probe start failed", t)
             EventBus.error("startFailed", "${t.javaClass.simpleName}: ${t.message}")
             return START_NOT_STICKY.also { stopSelf() }
         }
@@ -430,7 +595,7 @@ class LocationService : Service() {
             baro = BaroMonitor(this).also { it.start(h) }
             baroActive = baro?.active == true
         }
-        if (config.activityRecognition) ActivityMonitor.register(this)
+        if (config.activityRecognition) ActivityMonitor.register(this, config.activityRecognitionIntervalMs)
         instance = this
         balancedPriority = false
         balancedActive = false
@@ -514,6 +679,7 @@ class LocationService : Service() {
             override fun onLocationResult(result: LocationResult) {
                 // A batched delivery arrives as one list: process it in time order.
                 val list = result.locations.sortedBy { it.time }
+                if (list.isNotEmpty()) cancelProbeAlarm() // a fix arrived: no probe needed
                 val dl = dispatchLock
                 if (dl != null && config.power.dispatchWakeLockMs > 0) {
                     runCatching { dl.acquire(config.power.dispatchWakeLockMs) }
@@ -748,6 +914,7 @@ class LocationService : Service() {
             GnssFixClock.record(this, lastFixAt)
         }
         lastFixElapsed = SystemClock.elapsedRealtime()
+        cancelProbeAlarm()
         fixCount++
         // RAW only. Buffered natively until the background isolate is ready.
         EventBus.toBackground(mapOf("type" to "location", "fix" to fix.toMap()))

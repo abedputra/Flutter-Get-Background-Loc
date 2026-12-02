@@ -15,6 +15,11 @@ A small app that shows the current API of the `flutter_get_background_loc` plugi
   - `IndoorConfig.anchorTrailExitEnabled`: leave a parked position when the fixes move away.
   - `MotionConfig.stillProbeIntervalMs` / `stillProbeDurationMs` (Android): a short high-accuracy probe
     when the low-power request delivers no fix.
+  - `FilterConfig.pinPublishedWhileLocked` (0.13.4, default on): keep the published point on the
+    lock pin until the release gate passes.
+  - `FilterConfig.odometerConfirmLargeHop` (0.13.4, default on): a large post-gap hop is added
+    only after the next accepted fixes confirm it. While it is held, the engine exposes the
+    distance as `LocationFilterEngine.pendingOdometerMeters`. The live fix also shows `odometer`.
 
 `lib/osrm_road_snapper.dart` shows how to plug a `RoadSnapper` into the background isolate. It uses the
 public OSRM demo server, which is only meant for demos (not wired into the app by default).

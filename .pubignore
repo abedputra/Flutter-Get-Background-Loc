@@ -64,3 +64,6 @@ migrate_working_dir/
 # Documentation pages, README images and the demo video live on GitHub (README links use absolute
 # GitHub URLs so they work on pub.dev); they are not shipped in the package.
 doc/
+
+# Private agent handoff — do not publish
+/memory.md

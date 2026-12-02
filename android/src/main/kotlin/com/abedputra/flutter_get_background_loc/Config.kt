@@ -193,7 +193,10 @@ internal data class ServiceConfig(
     val readWifiState: Boolean = true,
     val readBattery: Boolean = true,
     val activityRecognition: Boolean = true,
-    val activityWatchdogMs: Long = 600_000,
+    val activityWatchdogMs: Long = 180_000,
+    val activityWatchdogBackoffEnabled: Boolean = true,
+    val activityWatchdogMaxMs: Long = 900_000,
+    val activityRecognitionIntervalMs: Long = 10_000,
     val barometer: Boolean = true,
     val power: PowerSettings = PowerSettings(),
     val restart: RestartSettings = RestartSettings(),
@@ -205,6 +208,9 @@ internal data class ServiceConfig(
     val stillProbeIntervalMs: Long = 120_000,
     /** Length of one high-accuracy probe. */
     val stillProbeDurationMs: Long = 20_000,
+    val stillProbeBackoffEnabled: Boolean = true,
+    val stillProbeMaxIntervalMs: Long = 900_000,
+    val stillProbeUseExactAlarm: Boolean = true,
     /** Keep GNSS full-tracking measurements while the balanced/still priority is active. */
     val fullTrackingWhileStill: Boolean = false,
     val notification: NotificationSettings = NotificationSettings(),
@@ -236,6 +242,12 @@ internal data class ServiceConfig(
                     ?: d.activityRecognition,
                 activityWatchdogMs = (o.obj("motion")?.optLong("activityWatchdogMs", d.activityWatchdogMs)
                     ?: d.activityWatchdogMs).coerceAtLeast(60_000),
+                activityWatchdogBackoffEnabled = o.obj("motion")?.optBoolean("activityWatchdogBackoffEnabled", d.activityWatchdogBackoffEnabled)
+                    ?: d.activityWatchdogBackoffEnabled,
+                activityWatchdogMaxMs = (o.obj("motion")?.optLong("activityWatchdogMaxMs", d.activityWatchdogMaxMs)
+                    ?: d.activityWatchdogMaxMs).coerceAtLeast(60_000),
+                activityRecognitionIntervalMs = (o.obj("motion")?.optLong("activityRecognitionIntervalMs", d.activityRecognitionIntervalMs)
+                    ?: d.activityRecognitionIntervalMs).let { if (it <= 0) 0L else it.coerceAtLeast(3_000) },
                 barometer = o.obj("barometer")?.optBoolean("enabled", d.barometer) ?: d.barometer,
                 power = PowerSettings.from(o.obj("power")),
                 restart = RestartSettings.from(o.obj("restart")),
@@ -249,6 +261,12 @@ internal data class ServiceConfig(
                     ?: d.stillProbeIntervalMs).let { if (it <= 0) 0L else it.coerceAtLeast(10_000) },
                 stillProbeDurationMs = (o.obj("motion")?.optLong("stillProbeDurationMs", d.stillProbeDurationMs)
                     ?: d.stillProbeDurationMs).coerceIn(5_000, 120_000),
+                stillProbeBackoffEnabled = o.obj("motion")?.optBoolean("stillProbeBackoffEnabled", d.stillProbeBackoffEnabled)
+                    ?: d.stillProbeBackoffEnabled,
+                stillProbeMaxIntervalMs = (o.obj("motion")?.optLong("stillProbeMaxIntervalMs", d.stillProbeMaxIntervalMs)
+                    ?: d.stillProbeMaxIntervalMs).coerceAtLeast(10_000),
+                stillProbeUseExactAlarm = o.obj("motion")?.optBoolean("stillProbeUseExactAlarm", d.stillProbeUseExactAlarm)
+                    ?: d.stillProbeUseExactAlarm,
                 fullTrackingWhileStill = o.obj("motion")?.optBoolean("fullTrackingWhileStill", d.fullTrackingWhileStill)
                     ?: d.fullTrackingWhileStill,
                 notification = NotificationSettings.from(o.obj("notification")),
