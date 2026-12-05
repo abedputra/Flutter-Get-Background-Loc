@@ -1,3 +1,118 @@
+## 0.13.5
+
+Fixes from the 29 Nov, 30 Nov, 2 Dec, 3 Dec and 4 Dec 2026 field data (real-data replays through
+the full pipeline; the 3 Dec run was about 3 h and 146 km with a field-test build of this version,
+the 4 Dec run about 2 h 12 min and 114 km with a later build of it; before -> after numbers compare
+those builds with this release). Every behaviour change is
+configurable; defaults are documented in
+[`doc/configuration.md`](doc/configuration.md), [`doc/filtering.md`](doc/filtering.md) and
+[`doc/motion-and-power.md`](doc/motion-and-power.md).
+
+* **Start-in-still is start-only.** New `motion.startupStillStartOnly` (default **`true`**).
+  The 0.13.0 shortcut (activity `still` + quiet IMU -> still in ~1 s) could also fire at a
+  mid-trip stop, so a car at a light went still after ~1 s instead of `stopTimeoutMs`, the
+  still probe became sparse and the next departure was late. It now applies only until the
+  trip shows accepted moving evidence. Replay of 3 Dec: odometer creep at real stops 7.8 m ->
+  0 m; treadmill session 82.1 m -> 44.0 m with its still window at 0 m.
+* **Separate Doppler accuracy caps for still and moving.** New
+  `motion.gnssStillSpeedMaxAccuracyMps` (default **1.0 m/s**, no ratio path) for still votes;
+  `gnssSpeedMaxAccuracyMps` (1.5 m/s) and `gnssSpeedMinRatio` now apply to moving evidence.
+  `0 m/s ± 1.2-1.4` readings kept the stationary lock after real departures. Replay of 3 Dec,
+  departure lag behind the two-app reference: 13:29:45 WIB 19.6 s -> 3.6 s, 13:46:56 WIB
+  13.6 s -> -0.4 s. 30 Nov brief real move 40.5 m (field-test build) -> 68.5 m (reference 85.3 m).
+* **Hop credit on a moving-Doppler trail.** New `filter.odometerHopMotionTrail` (default
+  **`true`**), `odometerHopTrailMinFixes` (1), `odometerHopTrailWindowMs` (45 s),
+  `odometerHopTrailMinSpeedMps` (2.0 m/s). A real hop at a lock release or across sparse fixes
+  was discarded by the 40 m skip-hop cap or the Doppler-still hold when the Doppler was moving
+  but not "usable" (speed accuracy 1.7-2.0 m/s). With a raw fix in the last 45 s whose Doppler
+  is moving and whose displacement agrees with it, the hop is held as a large hop and credited
+  once the next fix confirms it. 3 Dec: the 11:54 WIB short leg 129.9 m -> 166.1 m (reference
+  171.8 m); the 12:53 WIB 50 m creep is now counted. Indoor Doppler ghosts and the 1.5 km lone
+  bad fix stay at 0 m.
+* **Odometer gap bridge.** New `filter.odometerBridgeGap` (default **`true`**) and
+  `odometerGapBridgeMaxMs` (5 min). With `odometerPreserveAcrossGap`, the straight line across
+  a gap reset is credited (pending confirmation) when a moving-Doppler trail exists, the motion
+  state is not still and the implied speed is below `maxSpeedKmh`. 3 Dec 13:13-13:16 WIB:
+  179 m that a reset had dropped is kept.
+* **Fast warm-up at session start.** New `filter.warmUpFastAccuracyMeters` (default **12 m**,
+  `0` = off). Two consecutive fixes within 12 m accuracy, ≤ 3 s apart and agreeing in position
+  end the warm-up at the second fix. First published point after an accurate first fix: 3.0 s
+  -> 1.0 s (3 Dec and treadmill replays). Gap resets keep the full warm-up. The default is 12 m
+  rather than 10 m because the 4 Dec start (power-saving mode on) began with 11.0, 11.0 and
+  10.1 m fixes; on that log the first two are 3.3 s apart, so the replay still publishes at
+  the third fix (4.3 s after the first raw fix, unchanged).
+* **Anchored low power waits 90 s.** New `motion.anchoredLowPowerDelayMs` (default
+  **90 s**, `0` = the earlier behaviour). `balancedWhenAnchored` switched to the balanced
+  priority a few seconds into every stop; on 4 Dec 21:04 WIB it did so 21 s into a stop while
+  the state was still moving, the car then crept ~80 m (Competitor A logged it at 1 Hz), our
+  sparse fixes were rejected by the anchor and a 62 s GNSS gap reset dropped the distance.
+  Anchored low power now starts once the anchor or the stillness is 90 s old (a GNSS-gap
+  reset that re-forms the anchor mid-stop does not restart the delay), so short stops stay at
+  1 Hz. Estimated cost (replayed decisions on the recorded cadence; battery drain not
+  measured): the low-power share stays within 1 percentage point on the five drives; the
+  29 Nov 11:01 still session 54.6 % -> 50.6 %, the treadmill session 59.3 % -> 46.5 % (the
+  Doppler boost below fires on treadmill speeds).
+* **High accuracy on an anchor-exit fix or the first moving Doppler.** New
+  `motion.highAccuracyOnAnchorExit` and `motion.highAccuracyOnMovingDoppler` (both
+  **`true`**), `highAccuracyBoostMinSpeedMps` (**2.0 m/s**) and `highAccuracyBoostMs`
+  (**30 s**). A raw fix outside the anchor's exit radius, or (from still / low power) one
+  usable GNSS speed sample at or above 2.0 m/s, returns the request to high accuracy at 1 Hz
+  for 30 s. The motion state rules are unchanged (leaving still still needs
+  `gnssSpeedMinFixes` samples and the wake corroboration), so still = 0 m holds; only the
+  cadence rises. 4 Dec 21:39 WIB: the car left at 21:39:34 with 2.2 m/s fixes at the 14 s
+  still cadence and the first moving point came 29.7 s after departure (Competitor A: at
+  once). The replay cannot show the gain because the recorded fixes are as sparse as they
+  were; it shows the boost firing at 21:39:34 with the state still and 0 m. The new
+  `LocationPipeline.lowPowerDecision(ts)` makes the priority decision testable; the replay
+  tool logs it as the `power` debug column.
+* **A creep held by the anchor is counted across a gap.** New
+  `filter.odometerHopTrailStepMaxMs` (default **5 s**; 30 s = earlier rule): after a longer
+  interval a trail fix needs a clear displacement the Doppler could cover instead of a
+  matching step speed (the car may start part-way through a low-power interval). The gap
+  bridge also accepts trail fixes the filter did not publish between the last published point
+  and the gap. 4 Dec replay: the 21:04-21:06 WIB creep, 0 m -> 80.0 m. A lone bad fix without
+  Doppler and a 1.5 km bad fix stay at 0 m.
+* **Replay tool:** `REPLAY_DEBUG_OUT=<path>` writes every raw fix with its decision, motion
+  state, odometer and the low-power decision.
+* Totals in the replays, field-test build -> this release: 29 Nov 15,772.8 -> 15,836.6 m,
+  30 Nov 11,398.5 -> 11,362.8 m, 2 Dec unchanged (13,287.8 m), 3 Dec 146,076.8 -> 146,229.5 m
+  (Competitor A 146,111 m), 4 Dec 114,645.4 -> 114,725.4 m (two-app reference for the moving
+  parts 114,217.8 m; Competitor A 114,410.2 m). Still days, still windows and real stops stay
+  at 0 m.
+
+* **The pipeline samples the stationary lock before the motion update.** The background
+  `LocationPipeline` fed each fix to the motion tracker before the engine, so the engine's
+  "locked before this fix" check already saw the wake and the lock-release gate was never
+  armed: the pin-release hop was odometered on the phone. A treadmill replay showed 8.0 m
+  in the still window through the pipeline (0 m engine-only); now 0 m both ways, and the
+  30 Nov brief real move is +40.5 m again. New `LocationFilterEngine.primeFix`; no setting.
+* **Vehicle model follows consistent fixes sideways when the course is trusted.** New
+  `drive.lateralNoiseFactorWithCourse` (default **1.0**) replaces `drive.lateralNoiseFactor`
+  (still **0.2**) for fixes with a trusted GNSS course, and `drive.courseTrustFactor`
+  default is now **1.0** (was 0.8). With 0.2 everywhere the filtered track stayed 8-15 m
+  beside consistent fixes for tens of seconds (2 Dec 15:56 WIB) and under-modelled turns.
+  Pipeline replays, time-aligned error to the two-app reference p50/p95: 29 Nov
+  2.37/5.08 -> 2.30/4.97 m, 30 Nov 1.42/6.41 -> 1.23/6.03 m, 2 Dec 2.54/7.21 -> 2.37/6.67 m.
+  Still windows and the treadmill stay at 0 m. Without a trusted course 0.2 is kept (an
+  isotropic noise there lets the heading drift).
+* **EKF gate relief while pulling away.** `filter.ekfGateDopplerRelief` (default **`true`**)
+  with `ekfGateReliefMinSpeedMps` (3 m/s), `ekfGateReliefMaxSpeedAccuracyMps` (2.5 m/s),
+  `ekfGateReliefMaxAccuracyMeters` (10 m) and `ekfGateReliefInflation` (4.0). An accurate
+  fix refused by the Mahalanobis gate is retried once after inflating the covariance when
+  its step from the previous raw fix matches the Doppler speed. 2 Dec 15:33 WIB pull-away:
+  worst published-to-raw distance 24.2 m -> 7.9 m (two rejected 2 m fixes now accepted).
+  A multipath jump that does not match the Doppler speed is still rejected.
+* **Replay tool runs the full pipeline.** `tool/replay_published.dart` now uses
+  `LocationPipeline` with the Balanced preset by default and feeds the GNSS course;
+  `REPLAY_ENGINE_ONLY=1` restores the engine-only replay, `REPLAY_PRESET` and
+  `REPLAY_DRIVE_JSON` are new, and the output has a `drive_mode` column. The engine-only
+  replay missed the drive-mode vehicle model and the lock-order bug above.
+* **Measured, not changed:** the 2 Dec 15:30 and 29 Nov 16:13 "first departures" were
+  parking-lot manoeuvres with poor fixes; the published point followed its own raw input
+  within a few metres, and Competitor A received the same 5 s fixes. Priority already
+  switches to high accuracy on the motion wake, so no priority or filter change was made
+  for those; the real pull-away a few minutes later is covered by the gate relief above.
+
 ## 0.13.4
 
 Review fixes on top of 0.13.3 (the still probe, the 40 m skip-hop cap, mid-trip

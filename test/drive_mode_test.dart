@@ -285,8 +285,12 @@ void main() {
       final results = <String>[];
       for (final (std, acc, maxRatio) in [
         (15.0, 20.0, 0.85), // poor course: >= 15 % better
-        (8.0, 8.0, 1.02),
-        (3.0, 5.0, 1.02),
+        // Trusted course (0.13.5 defaults: lateralNoiseFactorWithCourse 1.0, courseTrustFactor
+        // 1.0): on this *white* lateral noise a stiffer track would score lower, and the model
+        // may be up to ~6 % above the walking model. Real drives have correlated offsets,
+        // where the 0.13.5 defaults follow the fixes better (see the persistent-offset test).
+        (8.0, 8.0, 1.06),
+        (3.0, 5.0, 1.06),
         (0.3, 1.0, 1.02),
         (25.0, 30.0, 1.001), // useless course: model skipped = identical to the walking model
       ]) {
@@ -299,6 +303,51 @@ void main() {
       }
       // ignore: avoid_print
       print('lateral RMS  ${results.join(' | ')}');
+    });
+
+    test('persistent 10 m sideways offset with a good course: 0.13.5 catches up faster', () {
+      // Straight road east at 12 m/s, good course (5 deg). From 60 s the fixes sit 10 m to
+      // the north for 60 s (correlated multipath / lane-level offset seen in real drives).
+      // Returns the mean distance (m) between the estimate and the fixes' lateral position
+      // over the first 20 s after the shift.
+      double run(VehicleModel model) {
+        final ekf = AdaptiveKinematicEkf();
+        final n = Noise(17);
+        final errs = <double>[];
+        for (var i = 0; i <= 120; i++) {
+          final shift = i >= 60 ? 10.0 : 0.0;
+          final (la, ln) = offset(
+            baseLat,
+            baseLng,
+            12.0 * i + n.gaussian(1),
+            shift + n.gaussian(1),
+          );
+          final s = ekf.process(
+            latitude: la,
+            longitude: ln,
+            accuracy: 8,
+            timestampMs: t0.millisecondsSinceEpoch + i * 1000,
+            speed: 12 + n.gaussian(0.2),
+            speedAccuracy: 0.5,
+            bearing: 90 + n.gaussian(2),
+            bearingAccuracy: 5,
+            vehicleModel: model,
+          );
+          if (i >= 60 && i < 80) {
+            final (_, north) = _toLocal(s.latitude, s.longitude);
+            errs.add((north - shift).abs());
+          }
+        }
+        return errs.reduce((a, b) => a + b) / errs.length;
+      }
+
+      final now = run(const VehicleModel());
+      final old = run(const VehicleModel(lateralFactorWithCourse: 0.2, courseTrustFactor: 0.8));
+      // ignore: avoid_print
+      print(
+        'sideways catch-up error  0.13.4: ${old.toStringAsFixed(2)} m, 0.13.5: ${now.toStringAsFixed(2)} m',
+      );
+      expect(now, lessThan(old * 0.8)); // about 28 % lower on this seed
     });
 
     test('walking path: vehicle=null is exactly the old model (unchanged)', () {
@@ -470,6 +519,13 @@ void main() {
       const c = LocationConfig();
       expect(c.drive.enabled, isTrue);
       expect(c.drive.vehicleModel, isTrue);
+      expect(c.drive.lateralNoiseFactor, 0.2);
+      expect(c.drive.lateralNoiseFactorWithCourse, 1.0);
+      expect(c.drive.courseTrustFactor, 1.0);
+      expect(
+        DriveConfig.fromMap({'lateralNoiseFactorWithCourse': 0.2}).lateralNoiseFactorWithCourse,
+        0.2,
+      );
       expect(c.filter.driveElasticity, isTrue);
       expect(c.ios.driveActivityType, 'automotiveNavigation');
       expect(c.backgroundEntrypoint, isNull);

@@ -10,8 +10,8 @@ export 'package:flutter_get_background_loc/flutter_get_background_loc.dart'
 void main() => runApp(const ExampleApp());
 
 /// Example app: permissions, start / stop, presets, live streams, health, GNSS warm-up and the
-/// optional indoor / anchor / low-power / 0.13.4 pin-and-odometer options. See the package
-/// README for every option.
+/// optional indoor / anchor / low-power / pin-and-odometer options (including 0.13.5
+/// defaults). See the package README for every option.
 class ExampleApp extends StatelessWidget {
   /// Creates the example app.
   const ExampleApp({super.key});
@@ -104,13 +104,23 @@ class _ExamplePageState extends State<ExamplePage> {
       motion: MotionConfig(
         stillProbeIntervalMs: _stillProbe ? 120000 : 0,
         stillProbeDurationMs: 20000,
+        // 0.13.5: start-in-still only before the first trip motion; anchored
+        // low power waits 90 s; a moving Doppler sample raises 1 Hz, not state.
+        startupStillStartOnly: true,
+        anchoredLowPowerDelayMs: 90000,
+        highAccuracyOnMovingDoppler: true,
+        highAccuracyOnAnchorExit: true,
       ),
-      // 0.13.4 defaults: the published point stays on the pin while locked, and a
-      // large post-gap hop is held as LocationFilterEngine.pendingOdometerMeters
-      // until the next accepted fixes confirm it.
+      // 0.13.4: the published point stays on the pin while locked, and a large
+      // post-gap hop is held as LocationFilterEngine.pendingOdometerMeters until
+      // the next accepted fixes confirm it.
+      // 0.13.5: trail-hop and gap-bridge credit, and a 12 m fast warm-up at start.
       filter: FilterConfig(
         pinPublishedWhileLocked: _pinWhileLocked,
         odometerConfirmLargeHop: _confirmLargeHop,
+        odometerHopMotionTrail: true,
+        odometerBridgeGap: true,
+        warmUpFastAccuracyMeters: 12,
       ),
     ),
   );

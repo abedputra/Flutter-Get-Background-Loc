@@ -59,6 +59,7 @@ class VehicleModel {
   /// Creates a VehicleModel.
   const VehicleModel({
     this.lateralFactor = 0.2,
+    this.lateralFactorWithCourse = 1.0,
     this.nhcMinSpeed = 3.0,
     this.nhcStd = 0.3,
     this.nhcMaxTurnDeg = 10.0,
@@ -68,11 +69,14 @@ class VehicleModel {
     this.turnDeg = 8.0,
     this.courseTrustMinSpeed = 5.0,
     this.courseTrustMaxAccuracyDeg = 15.0,
-    this.courseTrustFactor = 0.8,
+    this.courseTrustFactor = 1.0,
   });
 
-  /// Lateral process noise as a fraction of the longitudinal one.
+  /// Lateral process noise as a fraction of the longitudinal one (no trusted course).
   final double lateralFactor;
+
+  /// Lateral process noise factor for a fix with a trusted course (0.13.5).
+  final double lateralFactorWithCourse;
 
   /// Zero-lateral-velocity pseudo-measurement above this speed (m/s) ...
   final double nhcMinSpeed;
@@ -276,7 +280,13 @@ class AdaptiveKinematicEkf {
         }
       }
     }
-    _predict(dt, vehicle);
+    final courseTrustedNow =
+        vehicle != null &&
+        bearing != null &&
+        bearingAccuracy != null &&
+        bearingAccuracy < vehicle.courseTrustMaxAccuracyDeg &&
+        (speed ?? 0) >= vehicle.courseTrustMinSpeed;
+    _predict(dt, vehicle, courseTrustedNow);
 
     // ---- position innovation gating (multipath / jump rejection)
     final (ze, zn) = _proj!.toLocal(latitude, longitude);
@@ -573,7 +583,7 @@ class AdaptiveKinematicEkf {
     _headY = hy;
   }
 
-  void _predict(double dt, [VehicleModel? vehicle]) {
+  void _predict(double dt, [VehicleModel? vehicle, bool courseTrusted = false]) {
     final f = identity(4);
     final sp0 = math.sqrt(_x[2] * _x[2] + _x[3] * _x[3]);
     final ux = sp0 > 1.0 ? _x[2] / sp0 : 0.0, uy = sp0 > 1.0 ? _x[3] / sp0 : 0.0;
@@ -587,7 +597,8 @@ class AdaptiveKinematicEkf {
     if (vehicle != null && !_stationary && sp0 > 1.0) {
       // Acceleration covariance rotated by the heading u: longitudinal sigma =
       // qStd, lateral sigma = lateralFactor * qStd.
-      final l2 = q2, t2 = q2 * vehicle.lateralFactor * vehicle.lateralFactor;
+      final lf = courseTrusted ? vehicle.lateralFactorWithCourse : vehicle.lateralFactor;
+      final l2 = q2, t2 = q2 * lf * lf;
       final axx = l2 * ux * ux + t2 * uy * uy;
       final ayy = l2 * uy * uy + t2 * ux * ux;
       final axy = (l2 - t2) * ux * uy;

@@ -111,11 +111,14 @@ class MotionTracker {
   int? _startupEvidenceSince;
   bool _startupHoldArmed = false;
   bool _startupHoldReleased = false;
+  // Trip motion seen this session (ends start-in-still when startupStillStartOnly).
+  bool _tripMotionSeen = false;
   double? _lastImuRms;
   bool _geofenceWakePending = false;
 
   // GNSS (re-)acquisition tracking for the Doppler wake guard.
   int? _lastSpeedSampleTs;
+  int? _lastMovingDopplerTs;
   int? _acquireTs;
 
   // Wakes out of the stationary lock (still -> moving).
@@ -160,6 +163,12 @@ class MotionTracker {
 
   /// Newest timestamp seen (fix or activity event), ms.
   int? get latestTs => _latestTs;
+
+  /// Timestamp of the last single usable GNSS speed sample at or above
+  /// max([MotionConfig.gnssMovingSpeedMps], [MotionConfig.highAccuracyBoostMinSpeedMps]).
+  /// Used only to raise the location priority; the motion state still needs
+  /// [MotionConfig.gnssSpeedMinFixes] consecutive samples.
+  int? get lastMovingDopplerTs => _lastMovingDopplerTs;
 
   /// An IMU still window is open (any duration).
   bool get imuStill => _stillSince != null;
@@ -219,9 +228,11 @@ class MotionTracker {
     _startupEvidenceSince = null;
     _startupHoldArmed = false;
     _startupHoldReleased = false;
+    _tripMotionSeen = false;
     _lastImuRms = null;
     _geofenceWakePending = false;
     _lastSpeedSampleTs = null;
+    _lastMovingDopplerTs = null;
     _acquireTs = null;
     _wakeCount = 0;
     _lastWakeSource = null;
@@ -328,6 +339,10 @@ class MotionTracker {
   /// Start-in-still has already confirmed [MotionState.still] before [MotionConfig.stopTimeoutMs].
   bool get startupStillActive => _startupStill;
 
+  /// Trip motion (anything but IMU alone, or a wake out of the lock) has been
+  /// seen since [reset]; with [MotionConfig.startupStillStartOnly] this ends start-in-still.
+  bool get tripMotionSeen => _tripMotionSeen;
+
   /// Last IMU RMS (m/s²) that passed the sample-count gate, if any.
   double? get lastImuRms => _lastImuRms;
 
@@ -393,6 +408,14 @@ class MotionTracker {
     if (last == null || ts - last > _c.dopplerAcquireGapMs) _acquireTs = ts;
     _lastSpeedSampleTs = ts;
     if (!_c.gnssSpeedEnabled) return;
+    // Any single usable moving-Doppler sample (also during a re-acquisition):
+    // raises the location priority (MotionConfig.highAccuracyOnMovingDoppler),
+    // never the motion state.
+    if (mps != null &&
+        mps >= math.max(_c.gnssMovingSpeedMps, _c.highAccuracyBoostMinSpeedMps) &&
+        _c.isUsableDopplerSpeed(mps, accuracy)) {
+      _lastMovingDopplerTs = ts;
+    }
     if (_c.dopplerWakeIgnoreAfterAcquireMs > 0 &&
         _acquireTs != null &&
         ts - _acquireTs! < _c.dopplerWakeIgnoreAfterAcquireMs &&
@@ -400,7 +423,11 @@ class MotionTracker {
       // Re-acquisition transient while locked (e.g. still-probe start): ignore.
       return;
     }
-    if (mps == null || !_c.isUsableDopplerSpeed(mps, accuracy)) {
+    // A still vote needs the stricter still accuracy cap; motion uses the looser one.
+    if (mps == null ||
+        !(mps < _c.gnssStillSpeedMps
+            ? _c.isUsableDopplerStillSpeed(mps, accuracy)
+            : _c.isUsableDopplerSpeed(mps, accuracy))) {
       _gnss = _Gnss.unknown;
       _gnssStillCount = _gnssMovingCount = 0;
       _gnssMovingSince = null;
@@ -571,6 +598,7 @@ class MotionTracker {
     _startupStillImuCount = 0;
     _startupEvidenceSince = null;
     _startupHoldReleased = true;
+    if (wasLocked || source != _WakeSource.imu) _tripMotionSeen = true;
     if (source == _WakeSource.displacement) _displacementSeen = true;
     if (source == _WakeSource.geofence) _displacementSeen = true;
     if (wasLocked) {
@@ -613,6 +641,7 @@ class MotionTracker {
 
   void _maybeStartupStill(int ts) {
     if (!_c.startupStillEnabled || _startupStill) return;
+    if (_c.startupStillStartOnly && _tripMotionSeen) return;
     if (_activityMoving(ts) || gnssMoving) return;
     if (!activityStill || (_activityConfidence ?? 0) < _c.startupStillMinConfidence) return;
     if (_startupStillImuCount < _c.startupStillMinImuWindows) return;

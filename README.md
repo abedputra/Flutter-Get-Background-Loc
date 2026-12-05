@@ -3,12 +3,13 @@
 [![pub package](https://img.shields.io/pub/v/flutter_get_background_loc.svg)](https://pub.dev/packages/flutter_get_background_loc)
 [![pub points](https://img.shields.io/pub/points/flutter_get_background_loc)](https://pub.dev/packages/flutter_get_background_loc/score)
 [![likes](https://img.shields.io/pub/likes/flutter_get_background_loc)](https://pub.dev/packages/flutter_get_background_loc/score)
+[![monthly downloads](https://img.shields.io/pub/dm/flutter_get_background_loc)](https://pub.dev/packages/flutter_get_background_loc)
 [![platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-blue.svg)](https://pub.dev/packages/flutter_get_background_loc)
 [![CI](https://github.com/abedputra/Flutter-Get-Background-Loc/actions/workflows/ci.yml/badge.svg)](https://github.com/abedputra/Flutter-Get-Background-Loc/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/LICENSE)
 [![style: flutter_lints](https://img.shields.io/badge/style-flutter__lints-40c4ff.svg)](https://pub.dev/packages/flutter_lints)
 
-[![Demo: live tracking with filtered accuracy, satellites and the battery vs accuracy chart](https://raw.githubusercontent.com/abedputra/Flutter-Get-Background-Loc/main/doc/images/demo_preview.gif)](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/videos/demo.mp4)
+<a href="https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/videos/demo.mp4"><img src="https://raw.githubusercontent.com/abedputra/Flutter-Get-Background-Loc/main/doc/images/demo_preview.gif" width="280" alt="Demo: live tracking with filtered accuracy, satellites and the battery vs accuracy chart"></a>
 
 *Live demo on an Android phone: filtered vs raw accuracy, satellites, C/N0 and the battery vs accuracy chart. Click the preview for the full 1:37 video.*
 
@@ -17,47 +18,36 @@ Flutter's `plugin_platform_interface`.
 
 ## Features
 
-- **Background tracking that survives**: Android foreground service with restart after swipe-away,
-  keep-alive alarm, optional start on boot and a provider watchdog; iOS relaunch after force-quit.
-- **One owner, no double uploads**: native code only delivers raw fixes; a headless background Dart
-  isolate filters and uploads.
-- **Kinematic adaptive EKF** with quality gating, a stationary anchor against still drift and graceful
-  indoor output (`good` / `degraded` / `coarse` / `held`).
-- **GNSS quality** (Android): satellites, C/N0, HDOP, full tracking, Doppler uncertainty.
-- **Mock-location detection** without `QUERY_ALL_PACKAGES`: OS flags, IMU-vs-GNSS check, teleport
-  detection, Play Integrity tokens.
-- **Battery / accuracy presets** switchable at runtime, low power while still, optional GNSS warm-up.
-- **Persistent upload queue** with backoff, `uuid` + `seq` per record, batching and Wi-Fi-only options.
-- Indoor score, motion state, drive mode, barometer floors, heartbeat. **Every feature can be switched
-  off** and then starts nothing.
-- **Stationary lock (0.12.0 / 0.13.x):** while still, the last published point is pinned; GNSS cannot leave
-  still alone. 0.13.0 adds a fast start-in-still when activity recognition and the IMU agree, a
-  startup publish hold, a post-unlock release gate, a provisional initial location at Start (coarse
-  first fix, later refined, neither hop on the odometer), activity-watchdog backoff and still-probe
-  backoff. 0.13.1 ignores Doppler transients after GNSS re-acquisition, requires IMU / activity /
-  sustained Doppler before Doppler alone can wake the lock, arms the release gate after any wake,
-  and only odometers corroborated net displacement (`wakeSource` is reported on every fix).
-  0.13.2 keeps the odometer across a GNSS-gap reset, releases a vehicle from the previous raw
-  fix (plus a Doppler fast path), and caps a smooth accuracy-spike reject run.
-  0.13.3 credits a post-wake hop only when it is a residual snap (default cap 40 m) and arms
-  the still probe with `AlarmManager` so it survives Doze.
-  0.13.4 starts the still probe in the foreground when tracking should already be on (otherwise
-  it is delivered through a receiver, never as a cold start), credits a hop above the cap only
-  with motion evidence or a young pin, does not publish a mid-trip `initialCoarse` after a
-  keep-odometer reset, uses `setExactAndAllowWhileIdle` when exact alarms are permitted,
-  trusts Doppler at 1.5 m/s accuracy or `speed / speedAccuracy >= 3`, requires a second
-  source after an IMU-only wake following a long still, and keeps the published point on
-  the pin while locked (`pinPublishedWhileLocked`, default `true`), with distance, max-hold
-  and IMU-sustained release paths so a real departure is not held.
-  A hop above the cap (for example the first fix after a GNSS gap while driving) is added to
-  the odometer only after the next 2 accepted fixes stay away from the old pin
-  (`odometerConfirmLargeHop`, default `true`): a real drive during the gap is still counted,
-  a lone bad far fix is not.
-  `dart run tool/replay_published.dart` replays the engine over a raw-fixes CSV;
-  `REPLAY_FILTER_JSON` and `REPLAY_MOTION_JSON` override defaults.
-  Configurable wakes and defaults: [motion and power](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/motion-and-power.md#stationary-lock-0120),
-  [filtering](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/filtering.md#stationary-lock--implied-speed),
-  [configuration](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/configuration.md).
+**Background and ownership**
+- Android foreground service that restarts after a swipe-away, with a keep-alive alarm, optional start on boot and a provider watchdog. iOS can relaunch after a force-quit.
+- Native code delivers raw fixes only; a headless Dart isolate filters and uploads, so the same point is not sent twice.
+
+**Filter, still lock and odometer**
+- Kinematic adaptive EKF with quality gating, a stationary anchor against still drift, and indoor quality labels (`good` / `degraded` / `coarse` / `held`).
+- While still, the last published point is pinned (`pinPublishedWhileLocked`, default `true`). GNSS cannot walk the point away on its own. Configurable wakes (activity, IMU, sustained Doppler) and release paths (distance, max hold, IMU-sustained) so a real departure is not held. Doppler transients after a GNSS re-acquisition are ignored; after a long still, an IMU-only wake needs a second source.
+- Start-in-still when activity recognition and the IMU agree, a startup publish hold, a post-unlock release gate, and a provisional first location at Start (coarse, later refined; neither hop is added to the odometer). The still lock is sampled before the motion tracker updates, so a wake arms the release gate on the phone (0.13.5). From 0.13.5 the start-in-still shortcut applies only before the first trip motion (`motion.startupStillStartOnly`), a near-zero Doppler votes still only with speed accuracy ≤ 1.0 m/s (`motion.gnssStillSpeedMaxAccuracyMps`), and two agreeing accurate fixes end the warm-up at session start (`filter.warmUpFastAccuracyMeters`, 12 m).
+- Drive mode with a vehicle model: a vehicle can be released from the previous raw fix (plus a Doppler fast path). Sideways process noise opens up when the GNSS course is trusted (`drive.lateralNoiseFactorWithCourse`, default 1.0). An accurate fix the EKF gate refused is retried when its step matches the Doppler speed (`filter.ekfGateDopplerRelief`, default `true`).
+- The odometer keeps its total across a GNSS-gap reset, reports `wakeSource` on every fix, and adds a post-wake hop only when it is a residual snap (default cap 40 m) or after the next accepted fixes stay away from the old pin (`odometerConfirmLargeHop`, default `true`). A hop backed by a recent moving-Doppler trail is held and credited the same way (`odometerHopMotionTrail`), and the straight line across a short GNSS gap is bridged (`odometerBridgeGap`, up to 5 min).
+
+**Power, GNSS and upload**
+- Battery / accuracy presets, switchable at runtime, with low power while still and optional GNSS warm-up. From 0.13.5, low power at a stop starts only after 90 s of stillness at the anchor (`motion.anchoredLowPowerDelayMs`), and a fix outside the anchor or a single moving GNSS speed returns to 1 Hz high accuracy for 30 s (`motion.highAccuracyOnAnchorExit`, `motion.highAccuracyOnMovingDoppler`) without changing the motion state. The still probe can start in the foreground and uses exact alarms when they are permitted, so it survives Doze.
+- GNSS quality on Android: satellites, C/N0, HDOP, full tracking, Doppler uncertainty.
+- Mock-location detection without `QUERY_ALL_PACKAGES`: OS flags, IMU-vs-GNSS, teleport detection, optional Play Integrity tokens.
+- Persistent upload queue with backoff, `uuid` + `seq` per record, batching and a Wi-Fi-only option.
+- Indoor score, motion state, barometer floors, heartbeat. Every feature can be switched off and then starts nothing.
+
+`dart run tool/replay_published.dart` replays a raw-fixes CSV through the full pipeline (Balanced preset) by default; `REPLAY_FILTER_JSON`, `REPLAY_MOTION_JSON` and `REPLAY_DRIVE_JSON` override defaults.
+
+Configurable wakes and defaults: [motion and power](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/motion-and-power.md#stationary-lock-0120),
+[filtering](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/filtering.md#stationary-lock--implied-speed),
+[configuration](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/doc/configuration.md).
+Changes per version: [CHANGELOG](https://github.com/abedputra/Flutter-Get-Background-Loc/blob/main/CHANGELOG.md).
+
+## Field measurement
+
+<img src="https://raw.githubusercontent.com/abedputra/Flutter-Get-Background-Loc/main/doc/images/field_odometer_2dec2026.png" width="800" alt="Odometer over time on a 2 December 2026 field session, this package vs Competitor A">
+
+*Real measured data from a field session on 2 December 2026 (15:27:50–16:16:27 Asia/Jakarta, WIB): odometer of this package (live, and a replay of the same raw fixes) and Competitor A, against the median-raw reference (not ground truth). Grey bands are still windows. Competitor A is unnamed.*
 
 ## Installation
 
@@ -69,7 +59,7 @@ or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  flutter_get_background_loc: ^0.13.4
+  flutter_get_background_loc: ^0.13.5
 ```
 
 ```dart

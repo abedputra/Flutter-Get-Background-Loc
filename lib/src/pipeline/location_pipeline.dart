@@ -181,6 +181,9 @@ class LocationPipeline {
 
   /// raw -> motion -> indoor score -> barometer -> mock heuristics -> engine.
   FilterResult process(LocationFix raw) {
+    // Sample the stationary lock before this fix updates the motion tracker, the same
+    // order the engine uses on its own, so a wake still arms the lock-release gate.
+    engine.primeFix(raw);
     motion.onFix(raw);
     var fix = indoor.assess(raw, imuStill: motion.imuStill);
     fix = baro.enrich(fix);
@@ -191,6 +194,7 @@ class LocationPipeline {
     engine.vehicleModel = inDrive && dc.vehicleModel
         ? VehicleModel(
             lateralFactor: dc.lateralNoiseFactor,
+            lateralFactorWithCourse: dc.lateralNoiseFactorWithCourse,
             nhcMinSpeed: dc.nhcMinSpeedMps,
             nhcStd: dc.nhcStdMps,
             courseTrustMinSpeed: dc.courseTrustMinSpeedMps,
@@ -431,6 +435,51 @@ class LocationPipeline {
     return drive.active;
   }
 
+  /// Location priority wanted at [ts] (pure; used by the background runtime
+  /// and by replays / tests). Low power (balanced, [MotionConfig.stillIntervalMs])
+  /// while the motion state is still, or ([MotionConfig.balancedWhenAnchored])
+  /// while the stationary anchor is held, without recent motion, and the anchor
+  /// or the stillness is at least [MotionConfig.anchoredLowPowerDelayMs] old. A boost
+  /// ([MotionConfig.highAccuracyOnAnchorExit] /
+  /// [MotionConfig.highAccuracyOnMovingDoppler]) forces high accuracy for
+  /// [MotionConfig.highAccuracyBoostMs].
+  LowPowerDecision lowPowerDecision(int ts) {
+    final m = _config.motion;
+    final still = motion.state(ts) == MotionState.still;
+    final since = engine.anchoredSinceMs;
+    final anchored =
+        m.balancedWhenAnchored &&
+        engine.isAnchored &&
+        !drive.active &&
+        !motion.hasRecentMotion(ts) &&
+        // Delay from the anchor or from the start of the stillness, whichever is older:
+        // a GNSS-gap reset re-forms the anchor mid-stop and must not restart the delay.
+        (since == null ||
+            ts - since >= m.anchoredLowPowerDelayMs ||
+            motion.stillForMs(ts) >= m.anchoredLowPowerDelayMs);
+    bool recent(int? t) => t != null && t <= ts && ts - t < m.highAccuracyBoostMs;
+    String? boost;
+    if (m.highAccuracyOnMovingDoppler && recent(motion.lastMovingDopplerTs)) {
+      boost = 'movingDoppler';
+    } else if (m.highAccuracyOnAnchorExit &&
+        !still &&
+        engine.isAnchored &&
+        recent(engine.lastOutsideAnchorMs)) {
+      boost = 'anchorExit';
+    }
+    final base = m.balancedWhileStill && (still || anchored);
+    final wanted = base && boost == null;
+    return LowPowerDecision(
+      lowPower: wanted,
+      probeBackoff: wanted && still && motion.probeBackoffAgreed(ts),
+      reason: wanted
+          ? (still ? 'still' : 'anchored')
+          : (base
+                ? 'boost:$boost'
+                : (engine.isAnchored && m.balancedWhenAnchored ? 'anchorYoungOrMotion' : 'moving')),
+    );
+  }
+
   /// Returns the new motion state when it changed since the last call.
   MotionState? takeMotionChange([int? ts]) {
     final s = motion.state(ts);
@@ -521,4 +570,24 @@ class LocationPipeline {
     _flushSnapPending();
     _uploader?.dispose();
   }
+}
+
+/// Result of [LocationPipeline.lowPowerDecision].
+class LowPowerDecision {
+  /// Creates a LowPowerDecision.
+  const LowPowerDecision({
+    required this.lowPower,
+    required this.probeBackoff,
+    required this.reason,
+  });
+
+  /// Balanced / sparse priority wanted (false = high accuracy, 1 Hz).
+  final bool lowPower;
+
+  /// Still-probe back-off active ([MotionConfig.stillProbeBackoffEnabled]).
+  final bool probeBackoff;
+
+  /// Short reason: `still`, `anchored`, `boost:movingDoppler`, `boost:anchorExit`,
+  /// `anchorYoungOrMotion` or `moving`.
+  final String reason;
 }

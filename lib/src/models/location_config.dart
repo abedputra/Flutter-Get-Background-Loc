@@ -41,6 +41,7 @@ class FilterConfig {
     this.warmUpMinDurationMs = 3000,
     this.warmUpStableCount = 3,
     this.warmUpMaxDurationMs = 60000,
+    this.warmUpFastAccuracyMeters = 12.0,
     this.maxHdop = 4.0,
     this.minSatellitesForHdop = 4,
     this.fallbackAccuracyMeters = 15.0,
@@ -100,6 +101,18 @@ class FilterConfig {
     this.odometerSkipHopMaxPinAgeMs = 30000,
     this.odometerConfirmLargeHop = true,
     this.odometerLargeHopConfirmFixes = 2,
+    this.odometerHopMotionTrail = true,
+    this.odometerHopTrailMinFixes = 1,
+    this.odometerHopTrailWindowMs = 45000,
+    this.odometerHopTrailMinSpeedMps = 2.0,
+    this.odometerHopTrailStepMaxMs = 5000,
+    this.odometerBridgeGap = true,
+    this.odometerGapBridgeMaxMs = 300000,
+    this.ekfGateDopplerRelief = true,
+    this.ekfGateReliefMinSpeedMps = 3.0,
+    this.ekfGateReliefMaxSpeedAccuracyMps = 2.5,
+    this.ekfGateReliefMaxAccuracyMeters = 10.0,
+    this.ekfGateReliefInflation = 4.0,
     this.lockReleaseFromPreviousRaw = true,
     this.lockReleaseMaxAccuracyMeters = 25.0,
     this.lockReleasePrevRawMaxAgeMs = 5000,
@@ -131,6 +144,17 @@ class FilterConfig {
 
   /// After this long warm-up ends anyway (fixes are still gated).
   final int warmUpMaxDurationMs;
+
+  /// Fast warm-up (0.13.5): two consecutive fixes at or below this accuracy (m)
+  /// that agree with each other (distance at most the sum of their accuracies,
+  /// at least 5 m, at most 3 s apart) end the warm-up at once, without waiting
+  /// for [warmUpStableCount] fixes and [warmUpMinDurationMs]. A lone first fix
+  /// is never enough. On the 3 Dec field run the first raw fix was already 4 m
+  /// A: 0.1 s); with this rule it comes with the second fix (~1 s). Default
+  /// 12 m: on the 4 Dec run (power-saving mode on) the first raw fixes were
+  /// 11.0, 11.0 and 10.1 m, so a 10 m limit missed them (first point 4.7 s).
+  /// Session start only (not after a gap reset). 0 disables (pre-0.13.5 behaviour).
+  final double warmUpFastAccuracyMeters;
 
   /// HDOP gate, only used when HDOP is known and >= [minSatellitesForHdop]
   /// satellites are used in the fix.
@@ -421,6 +445,83 @@ class FilterConfig {
   /// Accepted fixes needed to confirm a held large hop ([odometerConfirmLargeHop]).
   final int odometerLargeHopConfirmFixes;
 
+  /// Motion-trail hop credit (0.13.5). A skip-hop (the first fix after a lock
+  /// release or a filter re-initialisation) is normally dropped when it is at
+  /// most [odometerSkipHopMaxMeters], and the Doppler-still hold drops it when the
+  /// arrival fix reports ~0 m/s. When at least [odometerHopTrailMinFixes] raw
+  /// fixes in the last [odometerHopTrailWindowMs] reported a GNSS speed at or
+  /// above [odometerHopTrailMinSpeedMps] and above their own speed accuracy
+  /// (a real travel trail), the hop is credited instead, still through the
+  /// [odometerConfirmLargeHop] hold (confirm radius `hop / 2`, so a fix that
+  /// falls back towards the old point drops it). Field cases (3 Dec): a 35 m
+  /// release hop after a 5.5-minute stop (11:54) and a 50 m creep at 12:53
+  /// (Competitor A logged it at 1 Hz) were never counted. false = pre-0.13.5.
+  final bool odometerHopMotionTrail;
+
+  /// Moving-Doppler raw fixes required for [odometerHopMotionTrail] (default 1).
+  final int odometerHopTrailMinFixes;
+
+  /// Look-back window (ms) for [odometerHopMotionTrail] (default 45000).
+  final int odometerHopTrailWindowMs;
+
+  /// Minimum GNSS speed (m/s) of a trail fix for [odometerHopMotionTrail] and
+  /// [odometerBridgeGap] (default 2.0; never below [MotionConfig.gnssMovingSpeedMps]).
+  /// A trail fix must also have moved like its speed says since the previous
+  /// raw fix (see [odometerHopTrailStepMaxMs]). Indoor runs reported 1.0–1.3 m/s
+  /// while the phone lay still, so walking-pace speeds do not count.
+  final double odometerHopTrailMinSpeedMps;
+
+  /// Trail step rule (0.13.5, default 5000 ms). When the previous raw fix is at
+  /// most this old, a trail fix must have moved at 0.4–2.5× its GNSS speed
+  /// (+2 m/s) since it (1 Hz tracking). After a longer (low-power / probe)
+  /// interval it needs a clear displacement instead: at least max(2 × accuracy,
+  /// 15 m) and at most speed × interval + 2 × accuracy, because the vehicle may
+  /// have started part-way through the interval. 4 Dec 21:04:55: a 5.2 m/s fix
+  /// 33 m from the previous fix 18 s earlier was a real creep the old 30 s
+  /// step-speed rule refused. 30000 = the earlier rule.
+  final int odometerHopTrailStepMaxMs;
+
+  /// Gap bridge (0.13.5). After a GNSS gap longer than [resetAfterGapMs] the
+  /// filter restarts and, before 0.13.5, the distance across the gap was never
+  /// counted. With this on, the straight line from the last published point
+  /// before the gap to the first published point after it is credited when the
+  /// gap is at most [odometerGapBridgeMaxMs], the implied speed is below
+  /// [maxSpeedKmh], and the [odometerHopMotionTrail] evidence holds (moving
+  /// Doppler around the new fix, or trail fixes the filter did not publish
+  /// between the last published point and the gap, within
+  /// [odometerHopTrailWindowMs] of the last raw fix: 4 Dec 21:04–21:06, a creep
+  /// held by the anchor at 21:04:55 before a 62 s gap was dropped). It goes through the [odometerConfirmLargeHop]
+  /// hold. A straight line under-estimates a curved path, so it never adds more
+  /// than the real displacement. false = pre-0.13.5.
+  final bool odometerBridgeGap;
+
+  /// Longest gap (ms) bridged by [odometerBridgeGap] (default 300000).
+  final int odometerGapBridgeMaxMs;
+
+  /// Doppler-consistent gate relief (0.13.5). When the EKF position gate rejects an
+  /// accurate fix while moving, and the step from the previous raw fix matches the
+  /// fixes' Doppler speeds, the filter has fallen behind (typically when a car pulls
+  /// away after creeping): the covariance is inflated by [ekfGateReliefInflation] and the
+  /// fix is tried once more. A multipath jump does not match the Doppler speed and is
+  /// still rejected. In a real drive the filter otherwise rejected two 2 m fixes while
+  /// accelerating from 4 to 8 m/s and the published point fell up to 21 m behind for
+  /// about 3 s. false keeps the 0.13.4 behaviour.
+  final bool ekfGateDopplerRelief;
+
+  /// Minimum Doppler speed (m/s) of the fix for [ekfGateDopplerRelief] (vehicles and
+  /// bikes; walking and a vibrating still phone never qualify).
+  final double ekfGateReliefMinSpeedMps;
+
+  /// Worst speed accuracy (m/s) for [ekfGateDopplerRelief].
+  final double ekfGateReliefMaxSpeedAccuracyMps;
+
+  /// Worst horizontal accuracy (m) of the fix and of the previous raw fix for
+  /// [ekfGateDopplerRelief].
+  final double ekfGateReliefMaxAccuracyMeters;
+
+  /// Covariance inflation factor applied before the retry ([ekfGateDopplerRelief]).
+  final double ekfGateReliefInflation;
+
   /// Measure the lock-release trail from the **previous raw fix** instead of the
   /// pinned point. Without this, the first post-park sample is compared against a
   /// pin tens of seconds old, so the implied speed looks too small and the gate
@@ -501,6 +602,7 @@ class FilterConfig {
     'warmUpMinDurationMs': warmUpMinDurationMs,
     'warmUpStableCount': warmUpStableCount,
     'warmUpMaxDurationMs': warmUpMaxDurationMs,
+    'warmUpFastAccuracyMeters': warmUpFastAccuracyMeters,
     'maxHdop': maxHdop,
     'minSatellitesForHdop': minSatellitesForHdop,
     'fallbackAccuracyMeters': fallbackAccuracyMeters,
@@ -560,6 +662,18 @@ class FilterConfig {
     'odometerSkipHopMaxPinAgeMs': odometerSkipHopMaxPinAgeMs,
     'odometerConfirmLargeHop': odometerConfirmLargeHop,
     'odometerLargeHopConfirmFixes': odometerLargeHopConfirmFixes,
+    'odometerHopMotionTrail': odometerHopMotionTrail,
+    'odometerHopTrailMinFixes': odometerHopTrailMinFixes,
+    'odometerHopTrailWindowMs': odometerHopTrailWindowMs,
+    'odometerHopTrailMinSpeedMps': odometerHopTrailMinSpeedMps,
+    'odometerHopTrailStepMaxMs': odometerHopTrailStepMaxMs,
+    'odometerBridgeGap': odometerBridgeGap,
+    'odometerGapBridgeMaxMs': odometerGapBridgeMaxMs,
+    'ekfGateDopplerRelief': ekfGateDopplerRelief,
+    'ekfGateReliefMinSpeedMps': ekfGateReliefMinSpeedMps,
+    'ekfGateReliefMaxSpeedAccuracyMps': ekfGateReliefMaxSpeedAccuracyMps,
+    'ekfGateReliefMaxAccuracyMeters': ekfGateReliefMaxAccuracyMeters,
+    'ekfGateReliefInflation': ekfGateReliefInflation,
     'lockReleaseFromPreviousRaw': lockReleaseFromPreviousRaw,
     'lockReleaseMaxAccuracyMeters': lockReleaseMaxAccuracyMeters,
     'lockReleasePrevRawMaxAgeMs': lockReleasePrevRawMaxAgeMs,
@@ -587,6 +701,7 @@ class FilterConfig {
       warmUpMinDurationMs: ii('warmUpMinDurationMs', d.warmUpMinDurationMs),
       warmUpStableCount: ii('warmUpStableCount', d.warmUpStableCount),
       warmUpMaxDurationMs: ii('warmUpMaxDurationMs', d.warmUpMaxDurationMs),
+      warmUpFastAccuracyMeters: dd('warmUpFastAccuracyMeters', d.warmUpFastAccuracyMeters),
       maxHdop: dd('maxHdop', d.maxHdop),
       minSatellitesForHdop: ii('minSatellitesForHdop', d.minSatellitesForHdop),
       fallbackAccuracyMeters: dd('fallbackAccuracyMeters', d.fallbackAccuracyMeters),
@@ -681,6 +796,24 @@ class FilterConfig {
         'odometerLargeHopConfirmFixes',
         d.odometerLargeHopConfirmFixes,
       ),
+      odometerHopMotionTrail: m['odometerHopMotionTrail'] as bool? ?? d.odometerHopMotionTrail,
+      odometerHopTrailMinFixes: ii('odometerHopTrailMinFixes', d.odometerHopTrailMinFixes),
+      odometerHopTrailWindowMs: ii('odometerHopTrailWindowMs', d.odometerHopTrailWindowMs),
+      odometerHopTrailMinSpeedMps: dd('odometerHopTrailMinSpeedMps', d.odometerHopTrailMinSpeedMps),
+      odometerHopTrailStepMaxMs: ii('odometerHopTrailStepMaxMs', d.odometerHopTrailStepMaxMs),
+      odometerBridgeGap: m['odometerBridgeGap'] as bool? ?? d.odometerBridgeGap,
+      odometerGapBridgeMaxMs: ii('odometerGapBridgeMaxMs', d.odometerGapBridgeMaxMs),
+      ekfGateDopplerRelief: m['ekfGateDopplerRelief'] as bool? ?? d.ekfGateDopplerRelief,
+      ekfGateReliefMinSpeedMps: dd('ekfGateReliefMinSpeedMps', d.ekfGateReliefMinSpeedMps),
+      ekfGateReliefMaxSpeedAccuracyMps: dd(
+        'ekfGateReliefMaxSpeedAccuracyMps',
+        d.ekfGateReliefMaxSpeedAccuracyMps,
+      ),
+      ekfGateReliefMaxAccuracyMeters: dd(
+        'ekfGateReliefMaxAccuracyMeters',
+        d.ekfGateReliefMaxAccuracyMeters,
+      ),
+      ekfGateReliefInflation: dd('ekfGateReliefInflation', d.ekfGateReliefInflation),
       lockReleaseFromPreviousRaw:
           m['lockReleaseFromPreviousRaw'] as bool? ?? d.lockReleaseFromPreviousRaw,
       lockReleaseMaxAccuracyMeters: dd(
@@ -1407,6 +1540,7 @@ class MotionConfig {
     this.gnssStillSpeedMps = 0.5,
     this.gnssMovingSpeedMps = 1.0,
     this.gnssSpeedMaxAccuracyMps = 1.5,
+    this.gnssStillSpeedMaxAccuracyMps = 1.0,
     this.gnssSpeedMinRatio = 3.0,
     this.gnssSpeedMinFixes = 3,
     this.imuMotionMinFixes = 2,
@@ -1428,6 +1562,7 @@ class MotionConfig {
     this.stationaryWakeOnImu = true,
     this.stationaryWakeOnDoppler = true,
     this.startupStillEnabled = true,
+    this.startupStillStartOnly = true,
     this.startupStillMinConfidence = 80,
     this.startupStillMinImuWindows = 2,
     this.startupStillConfirmMs = 3000,
@@ -1440,6 +1575,11 @@ class MotionConfig {
     this.activityKeepaliveMinConfidence = 80,
     this.stillProbeBackoffEnabled = true,
     this.stillProbeMaxIntervalMs = 900000,
+    this.anchoredLowPowerDelayMs = 90000,
+    this.highAccuracyOnAnchorExit = true,
+    this.highAccuracyOnMovingDoppler = true,
+    this.highAccuracyBoostMinSpeedMps = 2.0,
+    this.highAccuracyBoostMs = 30000,
     this.stillProbeUseExactAlarm = true,
     this.dopplerWakeIgnoreAfterAcquireMs = 10000,
     this.dopplerAcquireGapMs = 5000,
@@ -1512,10 +1652,21 @@ class MotionConfig {
   /// Doppler speed (m/s) above which the device counts as moving.
   final double gnssMovingSpeedMps;
 
-  /// Worst speed accuracy (m/s) at which the Doppler speed is trusted.
-  /// Default 1.5 (was 1.0 up to 0.13.3). A field run had a median speed accuracy
-  /// of 1.2 m/s, so the 1.0 cap ignored most Doppler samples.
+  /// Worst speed accuracy (m/s) at which a Doppler speed is trusted as
+  /// **motion** evidence (at or above [gnssMovingSpeedMps], and the filter's
+  /// Doppler checks). Default 1.5 (was 1.0 up to 0.13.3). A field run had a
+  /// median speed accuracy of 1.2 m/s, so the 1.0 cap ignored most Doppler samples.
+  /// A **still** vote uses the stricter [gnssStillSpeedMaxAccuracyMps].
   final double gnssSpeedMaxAccuracyMps;
+
+  /// Worst speed accuracy (m/s) at which a Doppler speed below
+  /// [gnssStillSpeedMps] counts as a **still** vote (default 1.0, 0.13.5).
+  /// Stricter than [gnssSpeedMaxAccuracyMps] because a still vote helps engage
+  /// the stationary lock: with a single 1.5 cap (0.13.4) a `0 m/s ± 1.4` reading at a
+  /// traffic stop locked the tracker, and the next `3.8 ± 1.6 m/s` departure
+  /// fix did not count as moving. [gnssSpeedMinRatio] does not apply to still
+  /// votes. Set it equal to [gnssSpeedMaxAccuracyMps] for 0.13.4 behaviour.
+  final double gnssStillSpeedMaxAccuracyMps;
 
   /// A Doppler sample whose accuracy is worse than [gnssSpeedMaxAccuracyMps] is
   /// still trusted when `speed / speedAccuracy` is at least this (default 3.0).
@@ -1613,8 +1764,18 @@ class MotionConfig {
   /// activity is `still` at or above [startupStillMinConfidence] and IMU RMS
   /// has been at or below [imuStillRms] for [startupStillMinImuWindows] windows
   /// inside [startupStillConfirmMs]. Does not change [stopTimeoutMs] for a
-  /// moving → still transition during a trip.
+  /// moving → still transition during a trip (see [startupStillStartOnly]).
   final bool startupStillEnabled;
+
+  /// Start-in-still ([startupStillEnabled]) applies only until the first trip
+  /// motion of the session: a moving OS activity, GNSS Doppler moving, GNSS
+  /// displacement, a geofence exit, or any wake out of the stationary lock.
+  /// IMU motion alone (picking up the phone to press Start) does not end it.
+  /// Default true (0.13.5). Up to 0.13.4 the shortcut could also fire at a
+  /// traffic stop mid-trip: the tracker went still about 1–5 s after stopping
+  /// instead of after [stopTimeoutMs], dropped to balanced priority and missed
+  /// the departure by one slow fix interval. false = old behaviour.
+  final bool startupStillStartOnly;
 
   /// Minimum activity-recognition confidence (0–100) required for a start-in-still
   /// decision and for treating a quiet AR source as "still, not dead".
@@ -1670,6 +1831,45 @@ class MotionConfig {
   /// Cap (ms) of the still-probe interval when backoff is on. Default 15 minutes.
   final int stillProbeMaxIntervalMs;
 
+  /// Anchor low-power delay (0.13.5, default 90000 ms). [balancedWhenAnchored]
+  /// switches to the balanced priority only once the stationary anchor (set a
+  /// few seconds into a stop) or the stillness without motion evidence is this
+  /// old (a GNSS-gap reset that re-forms the anchor mid-stop does not restart it). Traffic-light
+  /// and parking-lot stops shorter than this keep 1 Hz high accuracy, so a slow
+  /// creep is tracked. 4 Dec 21:04: low power came 21 s into a stop while the
+  /// state was still moving; the creep fixes that followed were sparse and
+  /// rejected, and 80 m was lost across the gap. 0 = immediately (pre-0.13.5).
+  final int anchoredLowPowerDelayMs;
+
+  /// High accuracy on an anchor-exit fix (0.13.5, default true). While the
+  /// anchor is held and the state is not still, a raw fix outside the anchor's
+  /// exit radius returns the priority to high accuracy for
+  /// [highAccuracyBoostMs], so the next fixes come at 1 Hz and can confirm (or
+  /// refute) the move. The fix itself is still rejected by the anchor hold
+  /// unless the usual exit rules agree; a lone bad fix costs one boost window.
+  final bool highAccuracyOnAnchorExit;
+
+  /// High accuracy on the first moving Doppler (0.13.5, default true). In the
+  /// still / low-power mode, one usable GNSS speed sample at or above
+  /// max([gnssMovingSpeedMps], [highAccuracyBoostMinSpeedMps]) returns the
+  /// priority to high accuracy (1 Hz) for [highAccuracyBoostMs]. It does not
+  /// change the motion state: leaving still still needs [gnssSpeedMinFixes]
+  /// samples (and the IMU when [stationaryDopplerWakeRequiresImu]), so the
+  /// still = 0 m guarantees are unchanged; only the cadence goes up so those
+  /// samples arrive within seconds. 4 Dec 21:39: the car left at 21:39:34 with
+  /// 2.2 m/s fixes at the 14 s still cadence; the first moving point came 29.7 s
+  /// after departure (Competitor A: at once).
+  final bool highAccuracyOnMovingDoppler;
+
+  /// Minimum GNSS speed (m/s) for [highAccuracyOnMovingDoppler] (default 2.0,
+  /// never below [gnssMovingSpeedMps]). Indoor still phones reported
+  /// 1.0–1.3 m/s, so walking-pace noise does not raise the priority.
+  final double highAccuracyBoostMinSpeedMps;
+
+  /// How long (ms) [highAccuracyOnAnchorExit] / [highAccuracyOnMovingDoppler]
+  /// hold high accuracy after their last trigger (default 30000).
+  final int highAccuracyBoostMs;
+
   /// Android: when true and `SCHEDULE_EXACT_ALARM` is granted, the still-probe
   /// alarm uses `AlarmManager.setExactAndAllowWhileIdle` so it can fire closer
   /// to [stillProbeIntervalMs] in Doze. Otherwise (or when this is false) it
@@ -1716,6 +1916,16 @@ class MotionConfig {
     return gnssSpeedMinRatio > 0 && speedAccuracy > 0 && speed / speedAccuracy >= gnssSpeedMinRatio;
   }
 
+  /// Whether [speed] with [speedAccuracy] counts as a GNSS **still** vote:
+  /// below [gnssStillSpeedMps] with accuracy at or below
+  /// [gnssStillSpeedMaxAccuracyMps] (no ratio path). Missing values are not usable.
+  bool isUsableDopplerStillSpeed(double? speed, double? speedAccuracy) {
+    if (speed == null || speed < 0 || speedAccuracy == null || speedAccuracy < 0) {
+      return false;
+    }
+    return speed < gnssStillSpeedMps && speedAccuracy <= gnssStillSpeedMaxAccuracyMps;
+  }
+
   /// Serializes this MotionConfig to a JSON-friendly map (the format sent to the native side and stored).
   Map<String, dynamic> toMap() => {
     'enableActivityRecognition': enableActivityRecognition,
@@ -1734,6 +1944,7 @@ class MotionConfig {
     'gnssStillSpeedMps': gnssStillSpeedMps,
     'gnssMovingSpeedMps': gnssMovingSpeedMps,
     'gnssSpeedMaxAccuracyMps': gnssSpeedMaxAccuracyMps,
+    'gnssStillSpeedMaxAccuracyMps': gnssStillSpeedMaxAccuracyMps,
     'gnssSpeedMinRatio': gnssSpeedMinRatio,
     'gnssSpeedMinFixes': gnssSpeedMinFixes,
     'imuMotionMinFixes': imuMotionMinFixes,
@@ -1755,6 +1966,7 @@ class MotionConfig {
     'stationaryWakeOnImu': stationaryWakeOnImu,
     'stationaryWakeOnDoppler': stationaryWakeOnDoppler,
     'startupStillEnabled': startupStillEnabled,
+    'startupStillStartOnly': startupStillStartOnly,
     'startupStillMinConfidence': startupStillMinConfidence,
     'startupStillMinImuWindows': startupStillMinImuWindows,
     'startupStillConfirmMs': startupStillConfirmMs,
@@ -1767,6 +1979,11 @@ class MotionConfig {
     'activityKeepaliveMinConfidence': activityKeepaliveMinConfidence,
     'stillProbeBackoffEnabled': stillProbeBackoffEnabled,
     'stillProbeMaxIntervalMs': stillProbeMaxIntervalMs,
+    'anchoredLowPowerDelayMs': anchoredLowPowerDelayMs,
+    'highAccuracyOnAnchorExit': highAccuracyOnAnchorExit,
+    'highAccuracyOnMovingDoppler': highAccuracyOnMovingDoppler,
+    'highAccuracyBoostMinSpeedMps': highAccuracyBoostMinSpeedMps,
+    'highAccuracyBoostMs': highAccuracyBoostMs,
     'stillProbeUseExactAlarm': stillProbeUseExactAlarm,
     'dopplerWakeIgnoreAfterAcquireMs': dopplerWakeIgnoreAfterAcquireMs,
     'dopplerAcquireGapMs': dopplerAcquireGapMs,
@@ -1795,6 +2012,11 @@ class MotionConfig {
       gnssStillSpeedMps: _dd(m, 'gnssStillSpeedMps', d.gnssStillSpeedMps),
       gnssMovingSpeedMps: _dd(m, 'gnssMovingSpeedMps', d.gnssMovingSpeedMps),
       gnssSpeedMaxAccuracyMps: _dd(m, 'gnssSpeedMaxAccuracyMps', d.gnssSpeedMaxAccuracyMps),
+      gnssStillSpeedMaxAccuracyMps: _dd(
+        m,
+        'gnssStillSpeedMaxAccuracyMps',
+        d.gnssStillSpeedMaxAccuracyMps,
+      ),
       gnssSpeedMinRatio: _dd(m, 'gnssSpeedMinRatio', d.gnssSpeedMinRatio),
       gnssSpeedMinFixes: _ii(m, 'gnssSpeedMinFixes', d.gnssSpeedMinFixes),
       imuMotionMinFixes: _ii(m, 'imuMotionMinFixes', d.imuMotionMinFixes),
@@ -1824,6 +2046,7 @@ class MotionConfig {
       stationaryWakeOnImu: _bb(m, 'stationaryWakeOnImu', d.stationaryWakeOnImu),
       stationaryWakeOnDoppler: _bb(m, 'stationaryWakeOnDoppler', d.stationaryWakeOnDoppler),
       startupStillEnabled: _bb(m, 'startupStillEnabled', d.startupStillEnabled),
+      startupStillStartOnly: _bb(m, 'startupStillStartOnly', d.startupStillStartOnly),
       startupStillMinConfidence: _ii(m, 'startupStillMinConfidence', d.startupStillMinConfidence),
       startupStillMinImuWindows: _ii(m, 'startupStillMinImuWindows', d.startupStillMinImuWindows),
       startupStillConfirmMs: _ii(m, 'startupStillConfirmMs', d.startupStillConfirmMs),
@@ -1852,6 +2075,19 @@ class MotionConfig {
       ),
       stillProbeBackoffEnabled: _bb(m, 'stillProbeBackoffEnabled', d.stillProbeBackoffEnabled),
       stillProbeMaxIntervalMs: _ii(m, 'stillProbeMaxIntervalMs', d.stillProbeMaxIntervalMs),
+      anchoredLowPowerDelayMs: _ii(m, 'anchoredLowPowerDelayMs', d.anchoredLowPowerDelayMs),
+      highAccuracyOnAnchorExit: _bb(m, 'highAccuracyOnAnchorExit', d.highAccuracyOnAnchorExit),
+      highAccuracyOnMovingDoppler: _bb(
+        m,
+        'highAccuracyOnMovingDoppler',
+        d.highAccuracyOnMovingDoppler,
+      ),
+      highAccuracyBoostMinSpeedMps: _dd(
+        m,
+        'highAccuracyBoostMinSpeedMps',
+        d.highAccuracyBoostMinSpeedMps,
+      ),
+      highAccuracyBoostMs: _ii(m, 'highAccuracyBoostMs', d.highAccuracyBoostMs),
       stillProbeUseExactAlarm: _bb(m, 'stillProbeUseExactAlarm', d.stillProbeUseExactAlarm),
       dopplerWakeIgnoreAfterAcquireMs: _ii(
         m,
@@ -2414,11 +2650,12 @@ class DriveConfig {
     this.exitSustainMs = 60000,
     this.activityExitMs = 30000,
     this.lateralNoiseFactor = 0.2,
+    this.lateralNoiseFactorWithCourse = 1.0,
     this.nhcMinSpeedMps = 3.0,
     this.nhcStdMps = 0.3,
     this.courseTrustMinSpeedMps = 5.0,
     this.courseTrustMaxAccuracyDeg = 15.0,
-    this.courseTrustFactor = 0.8,
+    this.courseTrustFactor = 1.0,
     this.elasticSeconds = 2.0,
     this.elasticMinMeters = 5.0,
     this.elasticMaxMeters = 60.0,
@@ -2462,8 +2699,18 @@ class DriveConfig {
   final int activityExitMs;
 
   /// Lateral process noise as a fraction of the longitudinal one (vehicles
-  /// cannot slide sideways).
+  /// cannot slide sideways), used for fixes without a trusted GNSS course.
   final double lateralNoiseFactor;
+
+  /// Lateral process noise factor for fixes with a trusted GNSS course (course
+  /// accuracy below [courseTrustMaxAccuracyDeg] at or above [courseTrustMinSpeedMps]).
+  ///
+  /// Default 1.0 since 0.13.5 (before, [lateralNoiseFactor] applied to every fix). With
+  /// a trusted course the direction of travel is measured, so the position may move
+  /// sideways onto consistent fixes; with 0.2 the filtered track stayed 8-15 m beside
+  /// them for tens of seconds in real drives, and turns (sideways acceleration) were
+  /// under-modelled. Set it equal to [lateralNoiseFactor] for the 0.13.4 behaviour.
+  final double lateralNoiseFactorWithCourse;
 
   /// Zero-lateral-velocity pseudo-measurement above this speed (m/s), with this
   /// standard deviation (m/s).
@@ -2479,7 +2726,10 @@ class DriveConfig {
   /// Worst course accuracy (degrees) at which the GNSS course is trusted.
   final double courseTrustMaxAccuracyDeg;
 
-  /// Weight of a trusted GNSS course in the vehicle model.
+  /// Weight of a trusted GNSS course in the vehicle model: the course noise is
+  /// multiplied by this factor (below 1.0 = trust the course more than its reported
+  /// accuracy). Default 1.0 since 0.13.5 (was 0.8): the reported course accuracy is
+  /// used as is.
   final double courseTrustFactor;
 
   /// `FilterConfig.driveElasticity`: distance = speed x [elasticSeconds], clamped
@@ -2519,6 +2769,7 @@ class DriveConfig {
     'exitSustainMs': exitSustainMs,
     'activityExitMs': activityExitMs,
     'lateralNoiseFactor': lateralNoiseFactor,
+    'lateralNoiseFactorWithCourse': lateralNoiseFactorWithCourse,
     'nhcMinSpeedMps': nhcMinSpeedMps,
     'nhcStdMps': nhcStdMps,
     'courseTrustMinSpeedMps': courseTrustMinSpeedMps,
@@ -2549,6 +2800,10 @@ class DriveConfig {
       exitSustainMs: ii('exitSustainMs', d.exitSustainMs),
       activityExitMs: ii('activityExitMs', d.activityExitMs),
       lateralNoiseFactor: dd('lateralNoiseFactor', d.lateralNoiseFactor),
+      lateralNoiseFactorWithCourse: dd(
+        'lateralNoiseFactorWithCourse',
+        d.lateralNoiseFactorWithCourse,
+      ),
       nhcMinSpeedMps: dd('nhcMinSpeedMps', d.nhcMinSpeedMps),
       nhcStdMps: dd('nhcStdMps', d.nhcStdMps),
       courseTrustMinSpeedMps: dd('courseTrustMinSpeedMps', d.courseTrustMinSpeedMps),

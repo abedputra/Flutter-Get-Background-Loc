@@ -129,4 +129,57 @@ void main() {
     );
     expect(now.odoStill, lessThan(old.odoStill));
   });
+
+  // 0.13.5: the full pipeline (indoor scorer, drive mode, Balanced preset) feeds the
+  // motion tracker before the engine. It must still sample the stationary lock first,
+  // or a wake skips the lock-release gate and the pin-release hop is odometered.
+  test(
+    '141602 treadmill through LocationPipeline: still odometer stays ~0 (lock sampled first)',
+    () {
+      final p = LocationPipeline(config: LocationConfig.forPreset(TrackingPreset.balanced));
+      var ev = 0;
+      double? odoAtStillStart;
+      double? odoAtStillEnd;
+      for (final fix in raw) {
+        final tSec = (fix.timestamp.millisecondsSinceEpoch - t0.millisecondsSinceEpoch) / 1000.0;
+        while (ev < events.length && (events[ev]['t_s'] as num).toDouble() <= tSec) {
+          final m = events[ev++];
+          final a = m['activity'] as String?;
+          if (m['type'] == 'motion' && a != null && a != 'unknown') {
+            p.motion.onActivity(
+              a,
+              ts: t0
+                  .add(Duration(milliseconds: ((m['t_s'] as num).toDouble() * 1000).round()))
+                  .millisecondsSinceEpoch,
+              confidence: m['activityConfidence'] as int?,
+            );
+          }
+        }
+        if (odoAtStillStart == null && tSec >= _stillFromS) odoAtStillStart = p.engine.odometer;
+        if (odoAtStillEnd == null && tSec >= _stillToS) odoAtStillEnd = p.engine.odometer;
+        p.process(fix);
+      }
+      final odoStill = (odoAtStillEnd ?? p.engine.odometer) - (odoAtStillStart ?? 0);
+      final engineOnly = replay(filter: LocationConfig.forPreset(TrackingPreset.balanced).filter);
+      // ignore: avoid_print
+      print(
+        'pipeline: still odometer ${odoStill.toStringAsFixed(1)} m '
+        '(engine only ${engineOnly.odoStill.toStringAsFixed(1)} m)',
+      );
+      expect(odoStill, lessThan(5), reason: 'the treadmill phase is truly stationary');
+      expect(p.motion.state(), MotionState.moving, reason: 'the real walk at the end still wakes');
+    },
+  );
+
+  test('primeFix: the engine uses the lock sampled before the motion update', () {
+    final e = LocationFilterEngine();
+    final f = fixAt(0, accuracy: 5, imuRms: 0.02, imuSamples: 20);
+    e.primeFix(f);
+    e.motion.onFix(f);
+    expect(e.process(f).decision, isNot(FilterDecision.rejectedStale));
+    // A prime for another timestamp is ignored.
+    final g = fixAt(1, accuracy: 5, imuRms: 0.02, imuSamples: 20);
+    e.primeFix(fixAt(5));
+    expect(e.process(g).decision, isNot(FilterDecision.rejectedStale));
+  });
 }

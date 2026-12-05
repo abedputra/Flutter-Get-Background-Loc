@@ -182,23 +182,35 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
 
-    test('balanced priority soon after the fast anchor, high again on motion', () async {
+    test('balanced priority 90 s after the fast anchor (0.13.5), high again on motion', () async {
       final (fake, rt) = await boot(const MotionConfig());
       await feed(fake, 1, 40);
       expect(rt.pipeline!.engine.isAnchored, isTrue);
+      // A short stop (traffic light, parking lot) keeps high accuracy.
+      expect(fake.priorities, isEmpty);
+      await feed(fake, 40, 140);
       expect(
-        rt.pipeline!.motion.state(ms(40)),
+        rt.pipeline!.motion.state(ms(140)),
         isNot(MotionState.still),
-      ); // far below the 180 s timeout
+      ); // below the 180 s timeout
       expect(fake.priorities, contains('balanced/30000'));
       fake.controller.add({
         'type': 'motion',
         'activity': 'walking',
         'transition': 'enter',
-        'timestamp': ms(41),
+        'timestamp': ms(141),
       });
       await Future<void>.delayed(Duration.zero);
       expect(fake.priorities.last, startsWith('high'));
+      await rt.dispose();
+    });
+
+    test('anchoredLowPowerDelayMs: 0 switches soon after the fast anchor (pre-0.13.5)', () async {
+      final (fake, rt) = await boot(const MotionConfig(anchoredLowPowerDelayMs: 0));
+      await feed(fake, 1, 40);
+      expect(rt.pipeline!.engine.isAnchored, isTrue);
+      expect(rt.pipeline!.motion.state(ms(40)), isNot(MotionState.still));
+      expect(fake.priorities, contains('balanced/30000'));
       await rt.dispose();
     });
 

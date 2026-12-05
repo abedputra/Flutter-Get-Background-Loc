@@ -15,7 +15,7 @@ void main() {
 
   group('warm-up', () {
     test('holds output until stable & min duration', () {
-      engine.configure(const FilterConfig(warmUpAccuracyMeters: 10));
+      engine.configure(const FilterConfig(warmUpAccuracyMeters: 10, warmUpFastAccuracyMeters: 0));
       final d = [
         for (var i = 0; i < 6; i++) engine.process(fixAt(i, accuracy: i < 2 ? 14 : 6)).decision,
       ];

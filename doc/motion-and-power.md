@@ -80,6 +80,24 @@ stillMinDistanceMeters`. **Updates are never stopped**, only made sparse (so no 
 phone is parked). Moving: back to high accuracy at `intervalMs` (1 s). The watchdog does not restart the
 provider merely because it is silent in this mode.
 
+With `balancedWhenAnchored: true` the same low-power mode is also used while the stationary anchor
+is held, before the `stopTimeoutMs` still. From 0.13.5 the decision is
+`LocationPipeline.lowPowerDecision(ts)` (pure, also logged by the replay tool as the `power` column):
+
+| Setting (0.13.5) | Default | Effect |
+|---|---|---|
+| `motion.anchoredLowPowerDelayMs` | 90 s | anchored low power starts only once the anchor, or the stillness without motion evidence, is this old (a gap reset that re-forms the anchor mid-stop does not restart the delay; 0 = at once, the earlier behaviour). Short stops (lights, parking lots) keep 1 Hz, so a slow creep is followed. 4 Dec 21:04 WIB: low power came 21 s into a stop, the creep fixes that followed were sparse and rejected, and 80 m was dropped across the next GNSS gap. |
+| `motion.highAccuracyOnAnchorExit` | `true` | while anchored (state not still), a raw fix outside the anchor's exit radius returns to high accuracy for `highAccuracyBoostMs`; the fix itself is still judged by the anchor hold, so a lone bad fix costs one boost window and no distance. |
+| `motion.highAccuracyOnMovingDoppler` | `true` | in the still / low-power mode, one usable GNSS speed sample ≥ max(`gnssMovingSpeedMps`, `highAccuracyBoostMinSpeedMps`) returns to high accuracy (1 Hz) for `highAccuracyBoostMs`. The motion state does **not** change: leaving still still needs `gnssSpeedMinFixes` samples and the configured wake corroboration, so still = 0 m is unchanged; only the next samples come at 1 Hz instead of every ~14-30 s. 4 Dec 21:39 WIB: the car left at 21:39:34 with 2.2 m/s fixes at the still cadence and the first moving point came 29.7 s later. |
+| `motion.highAccuracyBoostMinSpeedMps` | 2.0 m/s | minimum speed for the Doppler boost (indoor still phones reported 1.0-1.3 m/s). |
+| `motion.highAccuracyBoostMs` | 30 s | how long a boost holds high accuracy after its last trigger. |
+
+Estimated cost on the recorded days (replayed decisions on the recorded cadence, so approximate;
+battery drain itself was not measured): the share of the session in low power stays within one
+percentage point on the five drives, drops from 54.6 % to 50.6 % on the 29 Nov 11:01 still session
+and from 59.3 % to 46.5 % on the treadmill session (Doppler boost on treadmill speeds). Set
+`anchoredLowPowerDelayMs: 0` and the boosts to `false` for the earlier behaviour.
+
 ### Stationary lock (0.12.0)
 
 Once the motion state is `still` (no motion evidence for `motion.stopTimeoutMs`, default 3 min) the
@@ -108,19 +126,30 @@ The device leaves still only on corroborated evidence:
     activity (walking, running, on bicycle, in vehicle — also while it is waiting for
     `motionTriggerDelayMs`), or Doppler moving for `dopplerWakeSustainedMs` (20 s; `0` = off) so a
     smooth vehicle without IMU motion or activity recognition still wakes;
-  - the source of the last wake is published as `MotionUpdate. From 0.13.4 a Doppler sample is trusted when its speed accuracy is at or
+  - the source of the last wake is published as `MotionUpdate.wakeSource` and
+    `LocationFix.wakeSource` (`imu`, `doppler`, `activity`, `displacement`, `geofence`).
+
+  From 0.13.4 a Doppler sample is trusted when its speed accuracy is at or
   below `gnssSpeedMaxAccuracyMps` (default **1.5 m/s**, was 1.0) or when
   `speed / speedAccuracy` is at least `gnssSpeedMinRatio` (default 3.0; `0` disables
   the ratio path). A field run had a median speed accuracy of 1.2 m/s, so the 1.0 cap
-  ignored most samples.wakeSource` and
-    `LocationFix.wakeSource` (`imu`, `doppler`, `activity`, `displacement`, `geofence`).
+  ignored most samples. From 0.13.5 that cap applies to *moving* evidence only: a sample
+  below `gnssStillSpeedMps` votes still only when its speed accuracy is at most
+  `gnssStillSpeedMaxAccuracyMps` (default **1.0 m/s**, no ratio path). On 3 Dec 2026
+  `0 m/s ± 1.2-1.4` readings at two real departures kept the lock for 14-20 s; with the
+  split cap the replayed lag is 3.6 s and -0.4 s. Set the still cap equal to
+  `gnssSpeedMaxAccuracyMps` for the 0.13.4 behaviour.
 - a large-radius / geofence-style fallback (`stationaryGeofenceFallbackEnabled`, default `true`;
   `stationaryRadiusMeters` 150 m; `stationaryRadiusMinFixes` 2) **only** when activity recognition is
   disabled, denied, failed, or silent for `activityStartupGraceMs` (60 s) / `activityWatchdogMs`.
   From 0.13.0 a *start-in-still* path (`motion.startupStillEnabled`) enters `still` as soon as
   activity recognition says `still` (confidence ≥ `startupStillMinConfidence`, default 80) and the
   IMU has been still for `startupStillMinImuWindows` (2) windows, without waiting for the 3-minute
-  stop timeout. A *startup publish hold* (`startupHoldEnabled`, 15 s) then keeps a wandering trail
+  stop timeout. From 0.13.5 this shortcut is start-only (`motion.startupStillStartOnly`, default
+  **`true`**): once the trip has shown accepted moving evidence (any GNSS or activity motion, or an
+  IMU wake while locked) a stop waits for `stopTimeoutMs` as before 0.13.0. Before that the shortcut
+  also fired at mid-trip stops (still 1 s after the car stopped on 3 Dec), which made the
+  probe sparse at the next departure. A *startup publish hold* (`startupHoldEnabled`, 15 s) then keeps a wandering trail
   from being published. After a wake, a *lock-release gate* (see the filtering page) must pass
   before a point off the pin is published. A *provisional initial location*
   (`filter.initialFixEnabled`) may still be published quickly at Start from a coarse fix (up to
@@ -128,6 +157,13 @@ The device leaves still only on corroborated evidence:
   movement still needs a corroborated AR / IMU / Doppler wake plus the release gate.
   Implied speed from the pin must be at least walking pace and at most `filter.maxImpliedSpeedMps`,
   so an indoor teleport cannot take this path.
+
+  The engine reads the lock *before* a fix's IMU / Doppler update, so the wake that fix
+  causes still arms the release gate. Before 0.13.5 the background `LocationPipeline`
+  updated the motion tracker first (for the indoor scorer), so on a phone a wake could
+  skip the gate and the pin-release hop was odometered (8.0 m on a treadmill replay whose
+  engine-only replay showed 0 m). From 0.13.5 the pipeline calls
+  `LocationFilterEngine.primeFix` before the motion update; no setting is needed.
 
 See also [Filtering](filtering.md#stationary-lock--implied-speed).
 

@@ -191,21 +191,16 @@ class BackgroundRuntime {
   /// Switches the native location priority between high accuracy and the balanced / sparse
   /// "low power" mode (`motion.balancedWhileStill`): low power while the motion state is
   /// `still`, or (`motion.balancedWhenAnchored`) while the stationary anchor is held without
-  /// recent motion evidence. High accuracy returns on the first motion evidence, when the
-  /// anchor is released, or while a fix lies outside the anchor's exit radius (probe).
+  /// recent motion evidence for `motion.anchoredLowPowerDelayMs`. High accuracy returns on
+  /// the first motion evidence, when the anchor is released, and for
+  /// `motion.highAccuracyBoostMs` after a fix outside the anchor's exit radius or a single
+  /// moving GNSS speed sample (see [LocationPipeline.lowPowerDecision]).
   Future<void> _applyLowPower(LocationPipeline p, int? nowMs) async {
     final m = p.config.motion;
     final ts = nowMs ?? p.motion.latestTs ?? DateTime.now().millisecondsSinceEpoch;
-    final still = p.motion.state(nowMs) == MotionState.still;
-    final anchored =
-        m.balancedWhenAnchored &&
-        p.engine.isAnchored &&
-        !p.drive.active &&
-        !p.motion.hasRecentMotion(ts);
-    // A still probe is the high-accuracy window while still. leavingAnchor no longer
-    // raises accuracy by itself; a corroborated wake (state leaves still) does.
-    final wanted = m.balancedWhileStill && (still || anchored);
-    final backoff = wanted && still && p.motion.probeBackoffAgreed(ts);
+    final d = p.lowPowerDecision(ts);
+    final wanted = d.lowPower;
+    final backoff = d.probeBackoff;
     if (wanted == _lowPower && backoff == _probeBackoffActive) return;
     _lowPower = wanted;
     _probeBackoffActive = backoff;

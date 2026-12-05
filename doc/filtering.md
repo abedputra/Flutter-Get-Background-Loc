@@ -23,7 +23,10 @@ Order per fix (in the background isolate):
    point** (0.12.0, `filter.maxImpliedSpeedMps` default 60 m/s, no accuracy margin,
    `impliedSpeedFromPublishedEnabled: true`) is applied as well, including after an EKF re-init, so a
    65 m indoor snap in under a second is dropped. `0` disables the published-point gate.
-4. **Warm-up** (stable accuracy) and **spike** (accuracy > `spikeFactor` × median).
+4. **Warm-up** (stable accuracy) and **spike** (accuracy > `spikeFactor` × median). From 0.13.5, at
+   session start only, two consecutive fixes at most `warmUpFastAccuracyMeters` (12 m) apart in time by ≤ 3 s
+   and within max(acc₁ + acc₂, 5 m) of each other end the warm-up at the second fix (`0` = off). After a
+   gap reset the full `warmUpStableCount` / `warmUpMinDurationMs` warm-up still applies.
 5. **Kinematic Adaptive EKF**:
    - State `x = [px, py, vx, vy]` in a local ENU plane (metres), constant-velocity model with random
      acceleration; the projection re-anchors automatically when it drifts away.
@@ -47,6 +50,7 @@ LocationConfig(
     maxVerticalAccuracyMeters: null, // null (default) = not a gate; set 20 for a hard gate
     maxSpeedKmh: 150,
     warmUpAccuracyMeters: 15,
+    warmUpFastAccuracyMeters: 12, // 0.13.5: publish at the 2nd agreeing fix at session start
     spikeFactor: 3.0,
     initialAccelStd: 1.5,            // m/s², adapted automatically
     minAccelStd: 0.3,
@@ -178,6 +182,9 @@ is reported as `LocationFix.wakeSource` / `FilterResult.toMap()['wakeSource']`
 | Skip-hop cap (0.13.3) | `odometerSkipHopMaxMeters` | 40 m | a hop is discarded only when it is at most this (a residual indoor snap). A larger hop is real travel that started before the gate released and is credited. `0` always discards |
 | Skip-hop pin age (0.13.4) | `odometerSkipHopMaxPinAgeMs` | 30 s | a hop larger than the cap is credited only with recent motion evidence (IMU / activity / Doppler) or when the last published pin is no older than this. That stops a 50–100 m indoor snap after a long park being counted, while a mid-drive hop (young pin) or a real departure with IMU / activity is still counted. `0` = motion evidence only; a negative value restores 0.13.3 (any hop above the cap is credited) |
 | Large-hop confirmation (0.13.4) | `odometerConfirmLargeHop`, `odometerLargeHopConfirmFixes` | `true`, 2 | a hop above `odometerSkipHopMaxMeters` that passes the pin-age / motion-evidence check is held, not added at once. It is added when the next N accepted fixes all stay farther than `max(odometerSkipHopMaxMeters, hop / 2)` from the point before the hop (a real drive during a GNSS gap: credited N fixes later, same total). If a fix comes back within that radius, the hop is dropped (a lone bad far fix). The held distance is exposed as `pendingOdometerMeters`, survives `reset(keepOdometer: true)`, and is cleared by a full reset. `false` = credit at once (earlier 0.13.4 behaviour; together with `odometerSkipHopMaxPinAgeMs < 0` this is the exact 0.13.3 behaviour) |
+| Hop credit on a moving-Doppler trail (0.13.5) | `odometerHopMotionTrail`, `odometerHopTrailMinFixes`, `odometerHopTrailWindowMs`, `odometerHopTrailMinSpeedMps` | `true`, 1, 45 s, 2.0 m/s | a hop that the skip-hop cap, the Doppler-still hold, `odometerRequireMotionEvidence` or the Doppler consistency cap would drop is held as a large hop (confirmed by the next fix within max(5 m, hop/2)) when a raw fix in the last 45 s had Doppler ≥ max(2.0 m/s, `gnssMovingSpeedMps`), above its speed accuracy, and a displacement from the previous raw fix that agrees with it (0.4 v to 2.5 v + 2 m/s; for steps over 30 s at least max(2 × accuracy, 15 m) and at most v · dt + 2 × accuracy). Indoor Doppler ghosts (1-2 m/s, or a fast reading with a 9 m jump in 0.6 s) do not form a trail. The 1.5 km lone bad fix stays at 0 m. |
+| Trail step rule (0.13.5) | `odometerHopTrailStepMaxMs` | 5 s | a trail fix at most this long after the previous raw fix must have moved at 0.4-2.5× its Doppler speed; after a longer interval it needs a displacement of max(2 × accuracy, 15 m) up to speed × interval + 2 × accuracy (the car may have started part-way through). 30 s = the earlier rule. |
+| Gap bridge (0.13.5) | `odometerBridgeGap`, `odometerGapBridgeMaxMs` | `true`, 5 min | with `odometerPreserveAcrossGap`, a gap reset of at most 5 min keeps the last published point; the first output after the reset credits the straight line from it as a large hop (pending confirmation) when it is above max(accuracy, cap / 4), below `maxSpeedKmh` over the gap, the motion state is not still and a moving-Doppler trail exists (around the new fix, or trail fixes the filter did not publish between the last published point and the gap: a creep the anchor held, 4 Dec 21:04-21:06 WIB, 80 m). |
 | Skip only from still (0.13.3) | `lockReleaseSkipHopOnlyFromStill` | `true` | a wake that happens while already driving (IMU bump) neither arms the release gate nor discards distance |
 | GNSS gap (0.13.2) | `odometerPreserveAcrossGap` | `true` | a `reset()` after a gap longer than `resetAfterGapMs` keeps the distance already driven. The distance travelled *during* the gap is not guessed (the first post-gap fix is a skip-hop), so the odometer can lag reality but never over-counts. An explicit reset still zeroes it |
 
@@ -304,6 +311,10 @@ LocationConfig(
     handJitterEnabled: true,            // false = strict imuStillRms / imuMotionRms always
     imuJitterStillRms: 1.0, imuJitterMotionRms: 1.5, imuJitterMinFixes: 5,
     balancedWhenAnchored: true,         // false = low power only after stopTimeoutMs of stillness
+    anchoredLowPowerDelayMs: 90000,     // 0.13.5: anchored low power only after 90 s (0 = at once)
+    highAccuracyOnAnchorExit: true,     // 0.13.5: a fix outside the anchor -> 1 Hz for highAccuracyBoostMs
+    highAccuracyOnMovingDoppler: true,  // 0.13.5: one moving Doppler (>= 2 m/s) -> 1 Hz, state unchanged
+    highAccuracyBoostMinSpeedMps: 2.0, highAccuracyBoostMs: 30000,
     fullTrackingWhileStill: false,      // true = keep the GNSS measurement listener in low power
   ),
 )
@@ -403,13 +414,33 @@ fewer constellations give a different distribution than high-end ones.
 
 ## Replay a raw-fixes CSV
 
-`dart run tool/replay_published.dart <fixes.csv> <events.csv> <out.csv>` runs the
-0.13.4 `LocationFilterEngine` over a raw-fixes CSV (only rows with `kind=raw`).
-Optional environment variables `REPLAY_FILTER_JSON` and `REPLAY_MOTION_JSON` take a
-JSON object that is merged onto the default `FilterConfig` / `MotionConfig`. See the
-comment at the top of `tool/replay_published.dart` for the expected columns. A held
-large hop is visible on the engine as `pendingOdometerMeters` until it is confirmed
-or dropped.
+`dart run tool/replay_published.dart <fixes.csv> <events.csv> <out.csv>` replays a
+raw-fixes CSV (only rows with `kind=raw`). Since 0.13.5 it runs the full
+`LocationPipeline` with the Balanced preset by default (indoor scorer, drive mode and its
+vehicle model included), which is what runs on a phone; `REPLAY_ENGINE_ONLY=1` feeds the
+`LocationFilterEngine` directly (the 0.13.4 behaviour) and `REPLAY_PRESET` picks another
+preset. The GNSS course (`heading` / `headingAcc` in `extra`) is fed too. Optional
+environment variables `REPLAY_FILTER_JSON`, `REPLAY_MOTION_JSON` and `REPLAY_DRIVE_JSON`
+take a JSON object that is merged onto the preset's `FilterConfig` / `MotionConfig` /
+`DriveConfig`. See the comment at the top of `tool/replay_published.dart` for the
+expected columns. A held large hop is visible on the engine as `pendingOdometerMeters`
+until it is confirmed or dropped.
+
+### EKF gate relief while pulling away (0.13.5)
+
+After creeping (parking lot, traffic) the EKF's adaptive process noise is small. When the
+car then accelerates, the filter falls a few metres behind and the Mahalanobis gate can
+refuse accurate fixes: in one field drive two 2 m fixes were rejected while the car went
+from 4 to 8 m/s, and the published point was up to 21 m behind for about 3 s. With
+`filter.ekfGateDopplerRelief` (default `true`) a refused fix is tried once more after
+inflating the covariance by `ekfGateReliefInflation` (4.0) when all of these hold: not
+anchored; the fix and the previous raw fix are within `ekfGateReliefMaxAccuracyMeters`
+(10 m) and at most 3 s apart; the fix has a Doppler speed of at least
+`ekfGateReliefMinSpeedMps` (3 m/s) with an accuracy within
+`ekfGateReliefMaxSpeedAccuracyMps` (2.5 m/s); and the step between the two fixes divided
+by the time between them is within the two Doppler speeds +- (3 x speed accuracy + both
+accuracies / dt). A multipath jump does not match the Doppler speed and is still rejected.
+`LocationFilterEngine.gateReliefCount` counts the relieved fixes.
 
 
 ## Drive mode, road-hugging & road snapping
@@ -436,6 +467,22 @@ walking speed, when a `still` activity lasts 60 s at standstill, or when the mot
 Fixes flagged as mock are ignored (no state change). `driveMode` is on every `LocationFix`, every payload
 (group `motion`), `motionStream` (`MotionUpdate.driveMode`, `driveReason`), `Heartbeat.driveMode` and
 `healthCheck().driveMode`. Every threshold is a `DriveConfig` field.
+
+**Sideways process noise (0.13.5).** The vehicle model gives the EKF a smaller sideways
+process noise than the forward one (`drive.lateralNoiseFactor`, 0.2) so a car does not
+drift across the road on noisy fixes. Since 0.13.5 that factor applies only to fixes
+without a trusted GNSS course; with a trusted course (course accuracy below
+`courseTrustMaxAccuracyDeg`, speed at or above `courseTrustMinSpeedMps`)
+`drive.lateralNoiseFactorWithCourse` (default 1.0) is used, and `drive.courseTrustFactor`
+is 1.0 (the reported course accuracy as is; was 0.8). In real drives the 0.2 factor kept the
+filtered track 8-15 m beside consistent fixes for tens of seconds and under-modelled turns
+(their acceleration is sideways). Replays of three drives: time-aligned error p50/p95
+2.37/5.08 -> 2.30/4.97 m, 1.42/6.41 -> 1.23/6.03 m and 2.54/7.21 -> 2.37/6.67 m. Without a
+course the 0.2 factor stays: an isotropic noise there let the heading drift (synthetic
+lateral RMS 1.3 m -> 15.6 m). On white synthetic lateral noise with a good course the
+model can now be up to about 6 % above the walking model. Set
+`lateralNoiseFactorWithCourse` equal to `lateralNoiseFactor` and `courseTrustFactor` to
+0.8 for the 0.13.4 behaviour.
 
 **Vehicle EKF model (road-hugging), drive mode only.** Process noise is anisotropic and rotated by the
 heading (lateral noise = 0.2 x longitudinal), a soft zero-lateral-velocity pseudo-measurement keeps the track

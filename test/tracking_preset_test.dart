@@ -302,7 +302,8 @@ void main() {
         'transition': 'enter',
         'timestamp': ms(0),
       });
-      for (var i = 1; i < 40; i++) {
+      // Anchored low power starts 90 s after the anchor (anchoredLowPowerDelayMs).
+      for (var i = 1; i < 140; i++) {
         fake.controller.add({
           'type': 'location',
           'fix': fixAt(i, speed: 0, speedAccuracy: 0.3, imuRms: 0.05, imuSamples: 20).toMap(),

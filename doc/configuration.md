@@ -24,6 +24,9 @@ production; everything not marked "off" is on.
 | Indoor score + state (0.11.0) | `indoor.robust.enabled` | `false` | both | legacy `indoorLikely` only, no `indoorState` |
 | Activity recognition | `motion.enableActivityRecognition` | `true` | both | not registered; IMU/speed drive the state machine |
 | Low-power while still | `motion.balancedWhileStill`, `motion.stillIntervalMs`, `motion.stillMinDistanceMeters` | `true` / 30 s / 20 m | both | priority never changes |
+| Anchored low-power delay (0.13.5) | `motion.anchoredLowPowerDelayMs` (`0` = at once) | 90 s | both | the balanced priority starts a few seconds into every stop (`balancedWhenAnchored`), so a creep at a light or in a car park arrives as sparse fixes the anchor rejects |
+| High accuracy on an anchor-exit fix (0.13.5) | `motion.highAccuracyOnAnchorExit`, `motion.highAccuracyBoostMs` | `true` / 30 s | both | a fix outside the anchor keeps the sparse low-power cadence |
+| High accuracy on the first moving Doppler (0.13.5) | `motion.highAccuracyOnMovingDoppler`, `highAccuracyBoostMinSpeedMps`, `highAccuracyBoostMs` | `true` / 2.0 m/s / 30 s | both | from still, the cadence stays at the still interval until the wake is confirmed (4 Dec: first moving point 29.7 s after departure); the motion state rules are the same either way |
 | Low-power silence probe (0.11.0) | `motion.stillProbeIntervalMs` (0 = off), `motion.stillProbeDurationMs` | 120 s / 20 s | Android | the probe stays on by default; it cannot declare moving alone (0.12.0) |
 | Stationary lock (0.12.0) | `motion.stationaryLockEnabled` | `true` | both | GNSS can move the published point while still; displacement can leave still |
 | Motion-trigger delay (0.12.0) | `motion.motionTriggerDelayMs` | 3 s | both | a moving activity leaves still immediately (no cancel-on-still) |
@@ -34,6 +37,7 @@ production; everything not marked "off" is on.
 | Implied-speed gate (0.12.0) | `filter.maxImpliedSpeedMps`, `filter.impliedSpeedFromPublishedEnabled` | 60 m/s / `true` | both | only the raw-to-raw `maxSpeedKmh` gate |
 | Odometer accuracy threshold (0.12.0) | `filter.odometerAccuracyThresholdMeters` | 20 m | both | every accepted step is counted (`0` also disables the accuracy filter) |
 | Start-in-still (0.13.0) | `motion.startupStillEnabled`, `startupStillMinConfidence`, `startupStillMinImuWindows`, `startupStillConfirmMs` | `true` / 80 / 2 / 3 s | both | wait for `stopTimeoutMs` (3 min) before the first still |
+| Start-in-still only before the first trip motion (0.13.5) | `motion.startupStillStartOnly` | `true` | both | the start-in-still shortcut can also fire at a mid-trip stop (traffic light, short stop): still ~1 s after stopping instead of after `stopTimeoutMs` |
 | Startup publish hold (0.13.0) | `motion.startupHoldEnabled`, `motion.startupHoldTimeoutMs` | `true` / 15 s | both | publish the pre-timeout trail as soon as the filter is warm |
 | Lock-release gate (0.13.0) | `filter.lockReleaseGateEnabled`, `lockReleaseMinDistanceMeters`, `lockReleaseAccuracyFactor`, `lockReleaseMinFixes`, `odometerSkipLockReleaseHop` | `true` / 15 m / 1.0 / 3 / `true` | both | the first post-wake fix is published even if it is a far indoor snap |
 | Pin published point while locked (0.13.4) | `filter.pinPublishedWhileLocked` | `true` | both | a near-pin fix after a false wake can move the published still path while the odometer stays at 0 |
@@ -45,12 +49,14 @@ production; everything not marked "off" is on.
 | Far Doppler first-fix departure (0.13.4) | `filter.lockReleaseFarDopplerMeters` (`0` = off) | `40` m | both | a departure after a long GNSS gap stays pinned until the trail or 3 far fixes |
 | Initial coarse fix (0.13.0) | `filter.initialFixEnabled`, `initialFixMaxAccuracyMeters`, `initialFixTimeoutMs`, `initialFixRefineAccuracyMeters` | `true` / 100 m / 30 s / 30 m | both | wait for a fix that already passes the quality gate (hAcc ≤ 15 m, or indoor-coarse ≤ 30 m) |
 | Initial coarse only at session start (0.13.4) | `filter.initialFixOnlyAtSessionStart` | `true` | both | a GNSS-gap reset could publish a mid-trip `initialCoarse` pin (a 77 m jump after a 131 s gap) |
+| Fast warm-up at session start (0.13.5) | `filter.warmUpFastAccuracyMeters` (`0` = off) | 12 m | both | the first accurate fix waits for the 3-fix / 3 s warm-up (first published point 3 s after the first fix instead of 1 s) |
 | Activity watchdog (0.13.0) | `motion.activityWatchdogMs`, `activityWatchdogBackoffEnabled`, `activityWatchdogMaxMs`, `activitySilenceDoesNotArmGeofence`, `activityDeadAfterSilentCycles`, `activityKeepaliveMinConfidence` | 180 s / `true` / 15 min / `true` / 2 / 80 | both | 600 s, no backoff, first silence could arm the geofence |
 | Still-probe backoff (0.13.0) | `motion.stillProbeBackoffEnabled`, `motion.stillProbeMaxIntervalMs` | `true` / 15 min | Android | probe every `stillProbeIntervalMs` (120 s) while locked |
 | Still-probe exact alarm (0.13.4) | `motion.stillProbeUseExactAlarm` | `true` | Android | inexact `setAndAllowWhileIdle` only (throttled to ~9 min in Doze) |
 | Doppler re-acquisition guard (0.13.1) | `motion.dopplerWakeIgnoreAfterAcquireMs`, `motion.dopplerAcquireGapMs` | 10 s / 5 s | both | the 1–5 m/s Doppler transient at a still-probe start can wake the lock |
 | Doppler wake corroboration (0.13.1) | `motion.stationaryDopplerWakeRequiresImu`, `dopplerWakeImuMinRms`, `dopplerWakeSustainedMs` (0 = off) | `true` / 1.5 m/s² / 20 s | both | Doppler alone (`gnssSpeedMinFixes` fixes) wakes the lock |
 | Doppler accuracy (0.13.4) | `motion.gnssSpeedMaxAccuracyMps`, `motion.gnssSpeedMinRatio` (`0` = ratio path off) | 1.5 m/s / 3.0 | both | samples with speed accuracy above 1.0 m/s were ignored (a field median was 1.2 m/s) |
+| Doppler accuracy for still votes (0.13.5) | `motion.gnssStillSpeedMaxAccuracyMps` (no ratio path) | 1.0 m/s | both | a `0 m/s ± 1.4` reading votes still, which kept the lock for 14-20 s after real departures (set it equal to `gnssSpeedMaxAccuracyMps` for 0.13.4 behaviour) |
 | Release gate on any wake (0.13.1) | `filter.wakeReleaseGateOnAnyWake` | `true` | both | the gate is armed only when the woken fix reaches the pin-release path (an early-rejected fix bypassed it) |
 | Odometer motion evidence (0.13.1) | `filter.odometerRequireMotionEvidence`, `odometerMotionEvidenceWindowMs` | `true` / 15 s | both | jitter is odometered whenever a fix is accepted |
 | Odometer net displacement (0.13.1) | `filter.odometerMinNetDisplacementMeters` (0 = off), `odometerNetWindowMs` | 8 m / 30 s | both | every accepted step is added |
@@ -58,10 +64,14 @@ production; everything not marked "off" is on.
 | Odometer Doppler consistency (0.13.1) | `filter.odometerDopplerConsistency` | `true` | both | a hop that Doppler contradicts is odometered in full |
 | Odometer hold when Doppler still (0.13.4) | `filter.odometerHoldWhenDopplerStill` | `true` | both | parked GNSS snaps and wander are added while activity still says `vehicle` |
 | Odometer vehicle needs speed or IMU (0.13.4) | `filter.odometerVehicleNeedsSpeedOrImu` | `true` | both | stale `vehicle` activity alone credits the odometer |
+| EKF gate relief while pulling away (0.13.5) | `filter.ekfGateDopplerRelief`, `ekfGateReliefMinSpeedMps`, `ekfGateReliefMaxSpeedAccuracyMps`, `ekfGateReliefMaxAccuracyMeters`, `ekfGateReliefInflation` | `true` / 3 m/s / 2.5 m/s / 10 m / 4.0 | both | accurate Doppler-consistent fixes are refused while a car accelerates and the published point trails (up to 21 m for ~3 s in a field drive) |
 | Odometer across a gap (0.13.2) | `filter.odometerPreserveAcrossGap` | `true` | both | a gap `reset()` zeroes the distance already driven |
 | Skip-hop cap (0.13.3) | `filter.odometerSkipHopMaxMeters`, `lockReleaseSkipHopOnlyFromStill` | 40 m / `true` | both | every post-wake hop is discarded (a 96–124 m real hop was lost) |
 | Skip-hop pin age (0.13.4) | `filter.odometerSkipHopMaxPinAgeMs` (`0` = motion evidence only, `< 0` = 0.13.3 any hop above the cap) | 30 s | both | a 50–100 m indoor snap after a long park was credited whenever it exceeded the 40 m cap |
 | Large-hop confirmation (0.13.4) | `filter.odometerConfirmLargeHop` / `filter.odometerLargeHopConfirmFixes` | `true` / 2 | both | a single bad fix far from the pin, with motion evidence, after a GNSS gap was credited (hundreds of metres) and never undone |
+| Hop credit on a moving-Doppler trail (0.13.5) | `filter.odometerHopMotionTrail`, `odometerHopTrailMinFixes`, `odometerHopTrailWindowMs`, `odometerHopTrailMinSpeedMps` | `true` / 1 / 45 s / 2.0 m/s | both | a real hop at a lock release or after sparse fixes is discarded when the Doppler is moving but not "usable" (35-50 m lost per departure) |
+| Trail step rule (0.13.5) | `filter.odometerHopTrailStepMaxMs` | 5 s | both | (30 s = earlier rule) a trail fix 6-30 s after the previous raw fix had to match the step speed, so a car that started part-way through a low-power interval was not trail evidence (4 Dec 21:04:55) |
+| Odometer gap bridge (0.13.5) | `filter.odometerBridgeGap`, `odometerGapBridgeMaxMs` | `true` / 5 min | both | the straight-line distance across a GNSS gap reset is not credited (179 m lost in a 3 Dec tunnel-like gap) |
 | Release from the previous raw (0.13.2) | `filter.lockReleaseFromPreviousRaw`, `lockReleaseMaxAccuracyMeters`, `lockReleasePrevRawMaxAgeMs` | `true` / 25 m / 5 s | both | the trail measures from the pin, so a long park keeps the gate closed |
 | Vehicle fast release (0.13.2) | `filter.lockReleaseVehicleFastWake`, `lockReleaseFastSpeedMps`, `lockReleaseFastMinFixes`, `lockReleaseFastSpeedAccFactor`, `lockReleaseFastMaxGapMs` | `true` / 3 m/s / 2 / 2.0 / 3 s | both | released only through the trail (`lockReleaseMinFixes` consistent fixes) |
 | Spike agreement (0.13.2) | `filter.spikeAgreeFixes` (0 = off), `spikeAgreeRatio`, `spikeAgreeMaxAccuracyMeters` | 3 / 1.5 / 25 m | both | a smooth accuracy rise is rejected for as long as the median lags |
@@ -87,6 +97,8 @@ production; everything not marked "off" is on.
 | iOS activity type | `ios.activityType` | `otherNavigation` | iOS | – |
 | Drive-mode detection | `drive.enabled` (+ `drive.useActivity`, thresholds) | `true` | both | no detector; `driveMode` stays `false`; nothing below applies |
 | Vehicle EKF model (drive mode only) | `drive.vehicleModel` | `true` | both | drive mode is reported, the normal EKF model is used |
+| Sideways noise with a trusted course (0.13.5) | `drive.lateralNoiseFactorWithCourse` (`drive.lateralNoiseFactor` without a course) | `1.0` (`0.2`) | both | with `0.2` for every fix the track stays 8-15 m beside consistent fixes and trails turns |
+| Course trust factor (0.13.5) | `drive.courseTrustFactor` | `1.0` (was `0.8`) | both | a trusted course is weighted above its reported accuracy |
 | iOS activity type while driving | `ios.driveActivityType` (`null` = never switch) | `automotiveNavigation` | iOS | `ios.activityType` is never changed |
 | Drive elasticity (speed-proportional upload distance) | `filter.driveElasticity` | `true` | both | every fix is uploaded in drive mode |
 | Road snapping | a `RoadSnapper` via `backgroundEntrypoint` | **off** (no snapper) | both | no map-matching code, no network, no `snapped*` keys |
