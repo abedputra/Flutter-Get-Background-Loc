@@ -111,6 +111,7 @@ class MethodChannelFlutterGetBackgroundLoc extends FlutterGetBackgroundLocPlatfo
     String? iosAccuracy,
     bool? stillProbeBackoffActive,
     int? stillProbeIntervalMs,
+    bool? stillProbeAfterVehicle,
   }) => _call('setLocationPriority', false, {
     'priority': priority,
     'intervalMs': intervalMs,
@@ -118,6 +119,7 @@ class MethodChannelFlutterGetBackgroundLoc extends FlutterGetBackgroundLocPlatfo
     'iosAccuracy': iosAccuracy,
     'stillProbeBackoffActive': ?stillProbeBackoffActive,
     'stillProbeIntervalMs': ?stillProbeIntervalMs,
+    'stillProbeAfterVehicle': ?stillProbeAfterVehicle,
   });
   @override
   Future<bool> setActivityType(String activityType) =>

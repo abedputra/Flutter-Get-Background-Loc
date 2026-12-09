@@ -201,6 +201,60 @@ is confidently still, and the IMU is still. The interval resets to 120 s on a co
 a moving activity, IMU motion, or a dead AR source. Status events include `intervalMs` and
 `nextIntervalMs`.
 
+From 0.13.5, `motion.stillProbeAfterVehicleWindowMs` (default 30 min, `0` = off) suspends the
+back-off for that long after the last vehicle evidence: a usable GNSS speed of at least
+`stillProbeVehicleSpeedMps` (4.0 m/s) or a `vehicle` activity. Inside the window the interval is
+min(`stillProbeIntervalMs`, `stillProbeAfterVehicleIntervalMs`) (120 s; at least 10 s). The
+7 Dec 2026 field test showed why: at a 17 min stop the back-off reached 240 s and then 480 s,
+activity recognition stayed silent when the car moved on, and ~1 km was driven without a fix
+(13:20–13:27 WIB). Cost: at most one 20 s high-accuracy probe every 2 min during the 30 min
+after a drive instead of every 4–15 min (battery drain not measured).
+
+From 0.13.5, `motion.stillProbeSignificantMotionWake` (default `true`, Android) arms the
+one-shot `Sensor.TYPE_SIGNIFICANT_MOTION` wake-up sensor while the balanced request is active.
+When it fires (the user starts walking, cycling or riding in a car) a probe starts at once and
+the sensor is re-armed; `stillProbeSignificantMotionMinGapMs` (60 s) is the shortest time
+between two such probes. The sensor runs on the sensor hub, needs no permission and does not
+keep the CPU awake; devices without it keep the timer only. A probe still cannot declare
+`moving` alone: its fixes go through the normal wake rules. iOS has no still probe:
+CoreLocation keeps delivering (reduced-accuracy) updates in low power and `CMMotionActivity`
+already reports `automotive`; an app cannot read the accelerometer while suspended, so there is
+no iOS equivalent and the keys are ignored. Status events `stillProbe` name the trigger
+("No fix for …" or "Significant motion …"). The sensor reacts to steps: on 8 Dec 2026 it fired
+only while walking or driving and never when the phone stayed seated in a parked car that then
+drove off. It helps when the user walks away from a stop; a seated drive-off is covered by
+`stillProbeAfterVehicleMode` below.
+
+From 0.13.5, `motion.stillProbeAfterVehicleMode` (Android) chooses how the probe runs inside
+`stillProbeAfterVehicleWindowMs`:
+
+| Mode | What runs while low power is on | Doze / ROM alignment | Side effects |
+|---|---|---|---|
+| `periodicRequest` (default) | A fused `PRIORITY_HIGH_ACCURACY` request with interval and minimum interval `stillProbeAfterVehicleIntervalMs` (120 s), no distance filter, no batching. The alarm probe stays armed at twice the interval as a fallback. | Google Play services schedules the fixes for the foreground service; the app's own alarms are not needed. | GNSS runs for each 120 s fix (cost below). Fused provider only (`providerMode: 'gps'` uses `probe`). |
+| `alarmClock` | The balanced request plus a probe alarm armed with `AlarmManager.setAlarmClock`. | Not deferred by Doze and not aligned by the ROM. | Needs the exact-alarm permission (otherwise falls back to `probe`); Android shows the next-alarm indicator and the alarm can appear as the "next alarm" in the system UI. |
+| `probe` | 0.13.4 behaviour: balanced request, `setExactAndAllowWhileIdle` alarm and `Handler` timer, 20 s high-accuracy probe. | On 8 Dec 2026 MIUI placed the requested probe times on a 5-minute grid (08:52:36, 08:57:36, 09:02:36, ...). | None beyond the probe itself. |
+
+Why `periodicRequest` is the default: on 8 Dec the high-accuracy fused request kept delivering
+at 1 Hz with the screen off during the drives, the balanced request delivered nothing while
+parked, and the app's alarms were aligned to 5 minutes. A request scheduled by Play services is
+not subject to the app-alarm alignment. Whether it keeps a 120 s cadence through a long deep
+Doze on every ROM has not been field-tested yet.
+
+Battery trade-off (estimates, not measured): GNSS is the main cost. The `probe` mode keeps
+GNSS on for about 20 s of every ~140 s (~14 % duty) during the window; in practice less on a
+ROM that defers the alarm. With `periodicRequest`, if the provider turns the receiver on only
+until it has a fix (a hot start after 2 min usually takes a few seconds), the duty is about
+2-5 %, i.e. less than the probe; if a chipset keeps tracking between 120 s fixes, it is up to
+continuous GNSS for the 30 min window (several times the probe). With an assumed 20-40 mA for
+an active receiver that is roughly 1.4-2.8 mAh per window for `probe`, 0.2-1 mAh for a
+duty-cycled `periodicRequest`, and 10-20 mAh at worst. The window only runs after vehicle
+evidence and only while low power is on; set `stillProbeAfterVehicleMode: 'probe'` or
+`stillProbeAfterVehicleWindowMs: 0` to opt out. iOS has no still probe and ignores the key.
+
+From 0.13.5, when the probe timer re-posts itself because a fix arrived recently, the probe
+alarm is re-armed as well, and a fix in low power moves the alarm out instead of cancelling it
+(before, only the `Handler` timer was left, and it does not run while the CPU sleeps).
+
 From 0.13.3 the probe is also armed with `AlarmManager` (the `Handler` callback alone is deferred
 while the CPU is in Doze). `setAndAllowWhileIdle` is throttled in Doze — typically no more than
 about once every 9 minutes — so a 120 s interval is not guaranteed while the device sleeps.

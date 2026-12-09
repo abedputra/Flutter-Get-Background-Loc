@@ -472,6 +472,7 @@ class LocationPipeline {
     return LowPowerDecision(
       lowPower: wanted,
       probeBackoff: wanted && still && motion.probeBackoffAgreed(ts),
+      probeIntervalMs: wanted ? motion.afterVehicleProbeIntervalMs(ts) : null,
       reason: wanted
           ? (still ? 'still' : 'anchored')
           : (base
@@ -579,6 +580,7 @@ class LowPowerDecision {
     required this.lowPower,
     required this.probeBackoff,
     required this.reason,
+    this.probeIntervalMs,
   });
 
   /// Balanced / sparse priority wanted (false = high accuracy, 1 Hz).
@@ -586,6 +588,15 @@ class LowPowerDecision {
 
   /// Still-probe back-off active ([MotionConfig.stillProbeBackoffEnabled]).
   final bool probeBackoff;
+
+  /// Still-probe interval (ms) capped by
+  /// [MotionConfig.stillProbeAfterVehicleWindowMs], or null for the configured
+  /// [MotionConfig.stillProbeIntervalMs].
+  final int? probeIntervalMs;
+
+  /// Low power inside [MotionConfig.stillProbeAfterVehicleWindowMs] with probes
+  /// on (Android applies [MotionConfig.stillProbeAfterVehicleMode]).
+  bool get afterVehicle => lowPower && probeIntervalMs != null;
 
   /// Short reason: `still`, `anchored`, `boost:movingDoppler`, `boost:anchorExit`,
   /// `anchorYoungOrMotion` or `moving`.

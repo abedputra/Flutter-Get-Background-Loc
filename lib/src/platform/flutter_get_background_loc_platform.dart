@@ -129,6 +129,10 @@ abstract class FlutterGetBackgroundLocPlatform extends PlatformInterface {
   /// [minDistanceMeters] is the Android `setMinUpdateDistanceMeters` / iOS
   /// `distanceFilter` for the mode; [iosAccuracy] the iOS `desiredAccuracy`
   /// name (`hundredMeters`, `nearestTenMeters`, ...).
+  ///
+  /// [stillProbeAfterVehicle] is true while low power runs inside
+  /// `MotionConfig.stillProbeAfterVehicleWindowMs`; Android then applies
+  /// `MotionConfig.stillProbeAfterVehicleMode`. iOS ignores it.
   Future<bool> setLocationPriority(
     String priority,
     int intervalMs, {
@@ -136,6 +140,7 @@ abstract class FlutterGetBackgroundLocPlatform extends PlatformInterface {
     String? iosAccuracy,
     bool? stillProbeBackoffActive,
     int? stillProbeIntervalMs,
+    bool? stillProbeAfterVehicle,
   });
 
   /// iOS: set `CLLocationManager.activityType` (`automotiveNavigation`, `fitness`,

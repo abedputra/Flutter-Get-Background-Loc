@@ -107,7 +107,7 @@ class FilterConfig {
     this.odometerHopTrailMinSpeedMps = 2.0,
     this.odometerHopTrailStepMaxMs = 5000,
     this.odometerBridgeGap = true,
-    this.odometerGapBridgeMaxMs = 300000,
+    this.odometerGapBridgeMaxMs = 900000,
     this.ekfGateDopplerRelief = true,
     this.ekfGateReliefMinSpeedMps = 3.0,
     this.ekfGateReliefMaxSpeedAccuracyMps = 2.5,
@@ -122,11 +122,41 @@ class FilterConfig {
     this.lockReleaseFastSpeedAccFactor = 2.0,
     this.lockReleaseFastMaxGapMs = 3000,
     this.lockReleaseFarDopplerMeters = 40.0,
+    this.lockReleaseFarDopplerMaxAccuracyMeters = 20.0,
+    this.lockReleaseFarDopplerMinSatellites = 4,
+    this.lockReleaseFarDopplerAccuracyFactor = 2.0,
     this.imuOnlyWakeConfirmOnUsableDoppler = true,
     this.spikeAgreeFixes = 3,
     this.spikeAgreeRatio = 1.5,
     this.spikeAgreeMaxAccuracyMeters = 25.0,
     this.spikeMaxConsecutiveRejects = 8,
+    this.lockRelocateEnabled = true,
+    this.lockRelocateMinFixes = 3,
+    this.lockRelocateMinDistanceMeters = 150.0,
+    this.lockRelocateAccuracyFactor = 10.0,
+    this.lockRelocateMaxAccuracyMeters = 15.0,
+    this.lockRelocateClusterMeters = 50.0,
+    this.lockRelocateMaxSpanMs = 180000,
+    this.lockRelocateCreditOdometer = true,
+    this.lockRelocateCreditRequiresMotion = true,
+    this.lockRelocateCreditMinSpeedMps = 1.0,
+    this.lockRelocateCreditMotionWindowMs = 30000,
+    this.lockRelocateMaxSpeedMps = 15.0,
+    this.odometerGapBridgeAwaitAccurate = true,
+    this.odometerGapBridgeAwaitMs = 60000,
+    this.odometerGapBridgeDopplerEvidence = true,
+    this.odometerGapBridgeMinSpeedMps = 2.0,
+    this.odometerGapBridgeConfirmMs = 30000,
+    this.postGapConfirmEnabled = true,
+    this.postGapConfirmMinGapMs = 120000,
+    this.postGapConfirmWindowMs = 120000,
+    this.postGapConfirmFixes = 3,
+    this.postGapConfirmMinMeters = 50.0,
+    this.postGapConfirmAccuracyFactor = 2.0,
+    this.postGapConfirmAgreeMeters = 30.0,
+    this.postGapConfirmMaxSpeedMps = 50.0,
+    this.postGapConfirmTrustDoppler = true,
+    this.postGapConfirmTrustAccuracyMeters = 10.0,
   });
 
   /// Master switch of the Dart filter. false passes raw fixes through unchanged.
@@ -495,7 +525,13 @@ class FilterConfig {
   /// than the real displacement. false = pre-0.13.5.
   final bool odometerBridgeGap;
 
-  /// Longest gap (ms) bridged by [odometerBridgeGap] (default 300000).
+  /// Longest raw-fix gap (ms) bridged by [odometerBridgeGap], measured from
+  /// the last raw fix before the gap (default 900000 = 15 min). Before the
+  /// 0.13.5 gap-credit fix this was measured from the last *published* point
+  /// with a 5 min default, so a pinned stop (published once, then held) could
+  /// never be bridged: 7 Dec 13:27 WIB, a 6 min 45 s probe gap after a 17 min
+  /// stop lost ~1 km. The implied-speed and motion-evidence checks still
+  /// apply.
   final int odometerGapBridgeMaxMs;
 
   /// Doppler-consistent gate relief (0.13.5). When the EKF position gate rejects an
@@ -572,6 +608,23 @@ class FilterConfig {
   /// first good fix.
   final double lockReleaseFarDopplerMeters;
 
+  /// The far-Doppler release / wake ([lockReleaseFarDopplerMeters]) only
+  /// trusts a fix with horizontal accuracy at or below this (m, default 20).
+  /// Indoors the fused provider can report a Wi-Fi / cell fix (70 m, 0 GNSS
+  /// satellites) with a made-up speed of 24 m/s (8 Dec 2026 field test); such
+  /// a fix must not wake a still phone. 0 disables the check.
+  final double lockReleaseFarDopplerMaxAccuracyMeters;
+
+  /// Minimum satellites used in the fix ([LocationFix.usedInFix]) for the
+  /// far-Doppler release / wake, when the platform reports it (default 4;
+  /// unknown counts pass). 0 disables the check.
+  final int lockReleaseFarDopplerMinSatellites;
+
+  /// The far-Doppler release / wake also needs the fix to be at least
+  /// this many times its own accuracy from the published pin (default 2.0),
+  /// i.e. distance >= max([lockReleaseFarDopplerMeters], factor x accuracy).
+  final double lockReleaseFarDopplerAccuracyFactor;
+
   /// A single usable Doppler sample at or above [MotionConfig.gnssMovingSpeedMps]
   /// confirms the IMU-only second-source wait (no need for the 3-fix
   /// [MotionConfig.gnssSpeedMinFixes] streak). false keeps the 0.13.4
@@ -594,6 +647,157 @@ class FilterConfig {
   /// within [spikeAgreeMaxAccuracyMeters] (handles a steadily rising accuracy that
   /// never agrees within [spikeAgreeRatio]). 0 disables it.
   final int spikeMaxConsecutiveRejects;
+
+  /// Lock relocation (0.13.5, fix E). While the stationary lock (or the
+  /// lock-release gate / startup hold) pins the published point, this many
+  /// consecutive accurate fixes that agree with each other and lie far from
+  /// the pin move the pin onto them: the published point, the anchor and the
+  /// EKF jump to the accuracy-weighted centre of the cluster
+  /// ([FilterDecision.relocated]). The motion state is not changed. Field case
+  /// (7 Dec 12:57–13:00 WIB): the phone was carried ~300 m to a car under a
+  /// still lock with silent activity recognition; 21 fixes at 3–13 m accuracy
+  /// sat 288–346 m from the pin for three minutes and were all pinned.
+  /// false = pre-fix behaviour (only a corroborated wake or the large-radius
+  /// geofence fallback can move a locked pin).
+  final bool lockRelocateEnabled;
+
+  /// Agreeing far fixes needed by [lockRelocateEnabled] (default 3).
+  final int lockRelocateMinFixes;
+
+  /// A fix counts toward [lockRelocateEnabled] only when it is farther than
+  /// max(this, [lockRelocateAccuracyFactor] x hAcc) from the pin (default
+  /// 150 m). Indoor drift at home with 3 m reported accuracy reached 94–113 m
+  /// from the pin on 7 Dec, so the default stays above it.
+  final double lockRelocateMinDistanceMeters;
+
+  /// Accuracy factor of the [lockRelocateMinDistanceMeters] radius (default 10).
+  final double lockRelocateAccuracyFactor;
+
+  /// Worst horizontal accuracy (m) a fix may have to count toward
+  /// [lockRelocateEnabled] (default 15). A worse fix neither counts nor breaks
+  /// the run.
+  final double lockRelocateMaxAccuracyMeters;
+
+  /// Every fix of the run must lie within this many metres of the run's
+  /// weighted centre (default 50).
+  final double lockRelocateClusterMeters;
+
+  /// The whole run must fit in this many ms (default 180000).
+  final int lockRelocateMaxSpanMs;
+
+  /// Credit the straight line from the old pin to the relocated point to the
+  /// odometer at the moment of relocation (default true), so the distance is
+  /// counted when the move is seen instead of as one late hop when the lock
+  /// finally releases. It skips the large-hop hold: the run already confirmed
+  /// the new position.
+  final bool lockRelocateCreditOdometer;
+
+  /// With [lockRelocateCreditOdometer], credit the relocation distance only
+  /// when the episode shows motion (default true): a usable Doppler speed of at
+  /// least [lockRelocateCreditMinSpeedMps] on an accurate far fix (accuracy at
+  /// most [lockRelocateMaxAccuracyMeters], enough satellites), or IMU / activity
+  /// motion (a far fix with IMU RMS at least [MotionConfig.dopplerWakeImuMinRms],
+  /// or a motion / moving-activity event within [lockRelocateCreditMotionWindowMs]).
+  /// Without evidence the
+  /// point still moves but the odometer does not. 7 Dec 2026 18:32 WIB: three
+  /// accurate indoor fixes (speed 0, IMU quiet, activity still) agreed 323 m
+  /// from a stale pin and added 323 m while the phone sat at home. false
+  /// restores crediting every relocation.
+  final bool lockRelocateCreditRequiresMotion;
+
+  /// Doppler speed (m/s) that counts as motion evidence for
+  /// [lockRelocateCreditRequiresMotion] (default 1.0, the same as
+  /// `MotionConfig.gnssMovingSpeedMps`).
+  final double lockRelocateCreditMinSpeedMps;
+
+  /// How recent IMU / activity motion must be (ms, default 30000) to count as
+  /// evidence for [lockRelocateCreditRequiresMotion].
+  final int lockRelocateCreditMotionWindowMs;
+
+  /// Teleport guard of [lockRelocateEnabled]: the speed implied from the last
+  /// fix within [lockRelocateMinDistanceMeters] of the pin to the first far
+  /// fix of the episode must be at most this (default 15 m/s). Indoor GNSS can
+  /// jump from 23 m to 182 m off the pin in one second and then sit there with
+  /// 3–5 m reported accuracy (29 Nov 08:39 still run); a real move under a
+  /// silent lock takes minutes (7 Dec: ~306 m in 441 s, 0.7 m/s). 0 disables
+  /// the guard.
+  final double lockRelocateMaxSpeedMps;
+
+  /// Gap credit (0.13.5). With [odometerBridgeGap] on, a coarse first point
+  /// after the gap (hAcc above [odometerAccuracyThresholdMeters]) no longer
+  /// consumes the bridge: the bridge waits for the first accurate published
+  /// point, for at most [odometerGapBridgeAwaitMs] after the first one. Field
+  /// case (7 Dec 13:27:38 WIB): a 17.6 m fix 1,012 m from the stop after a 7 min
+  /// gap was published first and the whole move was dropped. false = the
+  /// earlier rule (only the first point is considered).
+  final bool odometerGapBridgeAwaitAccurate;
+
+  /// Longest wait (ms) for [odometerGapBridgeAwaitAccurate] (default 60000).
+  final int odometerGapBridgeAwaitMs;
+
+  /// A usable GNSS speed of at least [odometerGapBridgeMinSpeedMps] on a raw
+  /// fix at or after the first accurate post-gap point counts as motion
+  /// evidence for the gap bridge, also while the motion state is `moving`
+  /// (default true). Without it the bridge needs a moving-Doppler trail
+  /// ([odometerHopMotionTrail]) at that point.
+  final bool odometerGapBridgeDopplerEvidence;
+
+  /// Minimum speed (m/s) for [odometerGapBridgeDopplerEvidence] (default 2.0,
+  /// never below [MotionConfig.gnssMovingSpeedMps]).
+  final double odometerGapBridgeMinSpeedMps;
+
+  /// When the first accurate post-gap point has no motion evidence yet, the
+  /// bridge stays pending for this many ms (default 30000); a later fix with
+  /// moving Doppler or a moving trail then credits it. 0 = decide on the
+  /// first accurate point only.
+  final int odometerGapBridgeConfirmMs;
+
+  /// Post-gap confirmation (0.13.5, fix G). After a raw-fix gap of at least
+  /// [postGapConfirmMinGapMs], a fix farther than max([postGapConfirmMinMeters],
+  /// [postGapConfirmAccuracyFactor] x hAcc) from the last published point (the
+  /// stop position) is not published until [postGapConfirmFixes] consecutive
+  /// such fixes agree (each step at most [postGapConfirmAgreeMeters] or
+  /// [postGapConfirmMaxSpeedMps]). Until then the stop position stays the held
+  /// point ([FilterDecision.postGapHold]). A fix near the stop ends the check.
+  /// Field case (7 Dec 18:31:58 WIB): after a 20 min gap a single 29.5 m fix
+  /// 158 m away became the published point and stayed for 39 s. false =
+  /// pre-fix behaviour.
+  final bool postGapConfirmEnabled;
+
+  /// Raw-fix gap (ms) that starts [postGapConfirmEnabled] (default 120000).
+  final int postGapConfirmMinGapMs;
+
+  /// [postGapConfirmEnabled] gives up after this many ms from the first fix
+  /// after the gap and publishes normally (default 120000).
+  final int postGapConfirmWindowMs;
+
+  /// Agreeing far fixes needed by [postGapConfirmEnabled] (default 3).
+  final int postGapConfirmFixes;
+
+  /// Minimum distance (m) from the stop position for [postGapConfirmEnabled]
+  /// (default 50).
+  final double postGapConfirmMinMeters;
+
+  /// Accuracy factor of [postGapConfirmMinMeters] (default 2).
+  final double postGapConfirmAccuracyFactor;
+
+  /// Two consecutive candidate fixes agree when they are at most this far
+  /// apart (default 30 m) ...
+  final double postGapConfirmAgreeMeters;
+
+  /// ... or when the speed implied between them is at most this (default
+  /// 50 m/s), so a car leaving after the gap still confirms.
+  final double postGapConfirmMaxSpeedMps;
+
+  /// A post-gap fix with hAcc at most [postGapConfirmTrustAccuracyMeters] and a
+  /// usable GNSS speed of at least max(2 m/s, [MotionConfig.gnssMovingSpeedMps])
+  /// confirms at once (default true): a car already driving when GNSS returns
+  /// (30 Nov 18:25 WIB, 2.9 m fix at 6.6 m/s, 1.5 km from the stop) is not
+  /// delayed. The 7 Dec 18:31:58 case (29.5 m fix) does not qualify.
+  final bool postGapConfirmTrustDoppler;
+
+  /// Accuracy limit (m) of [postGapConfirmTrustDoppler] (default 10).
+  final double postGapConfirmTrustAccuracyMeters;
 
   /// Serializes this FilterConfig to a JSON-friendly map (the format sent to the native side and stored).
   Map<String, dynamic> toMap() => {
@@ -683,11 +887,41 @@ class FilterConfig {
     'lockReleaseFastSpeedAccFactor': lockReleaseFastSpeedAccFactor,
     'lockReleaseFastMaxGapMs': lockReleaseFastMaxGapMs,
     'lockReleaseFarDopplerMeters': lockReleaseFarDopplerMeters,
+    'lockReleaseFarDopplerMaxAccuracyMeters': lockReleaseFarDopplerMaxAccuracyMeters,
+    'lockReleaseFarDopplerMinSatellites': lockReleaseFarDopplerMinSatellites,
+    'lockReleaseFarDopplerAccuracyFactor': lockReleaseFarDopplerAccuracyFactor,
     'imuOnlyWakeConfirmOnUsableDoppler': imuOnlyWakeConfirmOnUsableDoppler,
     'spikeAgreeFixes': spikeAgreeFixes,
     'spikeAgreeRatio': spikeAgreeRatio,
     'spikeAgreeMaxAccuracyMeters': spikeAgreeMaxAccuracyMeters,
     'spikeMaxConsecutiveRejects': spikeMaxConsecutiveRejects,
+    'lockRelocateEnabled': lockRelocateEnabled,
+    'lockRelocateMinFixes': lockRelocateMinFixes,
+    'lockRelocateMinDistanceMeters': lockRelocateMinDistanceMeters,
+    'lockRelocateAccuracyFactor': lockRelocateAccuracyFactor,
+    'lockRelocateMaxAccuracyMeters': lockRelocateMaxAccuracyMeters,
+    'lockRelocateClusterMeters': lockRelocateClusterMeters,
+    'lockRelocateMaxSpanMs': lockRelocateMaxSpanMs,
+    'lockRelocateCreditOdometer': lockRelocateCreditOdometer,
+    'lockRelocateCreditRequiresMotion': lockRelocateCreditRequiresMotion,
+    'lockRelocateCreditMinSpeedMps': lockRelocateCreditMinSpeedMps,
+    'lockRelocateCreditMotionWindowMs': lockRelocateCreditMotionWindowMs,
+    'lockRelocateMaxSpeedMps': lockRelocateMaxSpeedMps,
+    'odometerGapBridgeAwaitAccurate': odometerGapBridgeAwaitAccurate,
+    'odometerGapBridgeAwaitMs': odometerGapBridgeAwaitMs,
+    'odometerGapBridgeDopplerEvidence': odometerGapBridgeDopplerEvidence,
+    'odometerGapBridgeMinSpeedMps': odometerGapBridgeMinSpeedMps,
+    'odometerGapBridgeConfirmMs': odometerGapBridgeConfirmMs,
+    'postGapConfirmEnabled': postGapConfirmEnabled,
+    'postGapConfirmMinGapMs': postGapConfirmMinGapMs,
+    'postGapConfirmWindowMs': postGapConfirmWindowMs,
+    'postGapConfirmFixes': postGapConfirmFixes,
+    'postGapConfirmMinMeters': postGapConfirmMinMeters,
+    'postGapConfirmAccuracyFactor': postGapConfirmAccuracyFactor,
+    'postGapConfirmAgreeMeters': postGapConfirmAgreeMeters,
+    'postGapConfirmMaxSpeedMps': postGapConfirmMaxSpeedMps,
+    'postGapConfirmTrustDoppler': postGapConfirmTrustDoppler,
+    'postGapConfirmTrustAccuracyMeters': postGapConfirmTrustAccuracyMeters,
   };
 
   /// Builds a FilterConfig from a map; missing keys keep their defaults.
@@ -831,12 +1065,77 @@ class FilterConfig {
       ),
       lockReleaseFastMaxGapMs: ii('lockReleaseFastMaxGapMs', d.lockReleaseFastMaxGapMs),
       lockReleaseFarDopplerMeters: dd('lockReleaseFarDopplerMeters', d.lockReleaseFarDopplerMeters),
+      lockReleaseFarDopplerMaxAccuracyMeters: dd(
+        'lockReleaseFarDopplerMaxAccuracyMeters',
+        d.lockReleaseFarDopplerMaxAccuracyMeters,
+      ),
+      lockReleaseFarDopplerMinSatellites: ii(
+        'lockReleaseFarDopplerMinSatellites',
+        d.lockReleaseFarDopplerMinSatellites,
+      ),
+      lockReleaseFarDopplerAccuracyFactor: dd(
+        'lockReleaseFarDopplerAccuracyFactor',
+        d.lockReleaseFarDopplerAccuracyFactor,
+      ),
       imuOnlyWakeConfirmOnUsableDoppler:
           m['imuOnlyWakeConfirmOnUsableDoppler'] as bool? ?? d.imuOnlyWakeConfirmOnUsableDoppler,
       spikeAgreeFixes: ii('spikeAgreeFixes', d.spikeAgreeFixes),
       spikeAgreeRatio: dd('spikeAgreeRatio', d.spikeAgreeRatio),
       spikeAgreeMaxAccuracyMeters: dd('spikeAgreeMaxAccuracyMeters', d.spikeAgreeMaxAccuracyMeters),
       spikeMaxConsecutiveRejects: ii('spikeMaxConsecutiveRejects', d.spikeMaxConsecutiveRejects),
+      lockRelocateEnabled: m['lockRelocateEnabled'] as bool? ?? d.lockRelocateEnabled,
+      lockRelocateMinFixes: ii('lockRelocateMinFixes', d.lockRelocateMinFixes),
+      lockRelocateMinDistanceMeters: dd(
+        'lockRelocateMinDistanceMeters',
+        d.lockRelocateMinDistanceMeters,
+      ),
+      lockRelocateAccuracyFactor: dd('lockRelocateAccuracyFactor', d.lockRelocateAccuracyFactor),
+      lockRelocateMaxAccuracyMeters: dd(
+        'lockRelocateMaxAccuracyMeters',
+        d.lockRelocateMaxAccuracyMeters,
+      ),
+      lockRelocateClusterMeters: dd('lockRelocateClusterMeters', d.lockRelocateClusterMeters),
+      lockRelocateMaxSpanMs: ii('lockRelocateMaxSpanMs', d.lockRelocateMaxSpanMs),
+      lockRelocateCreditOdometer:
+          m['lockRelocateCreditOdometer'] as bool? ?? d.lockRelocateCreditOdometer,
+      lockRelocateCreditRequiresMotion:
+          m['lockRelocateCreditRequiresMotion'] as bool? ?? d.lockRelocateCreditRequiresMotion,
+      lockRelocateCreditMinSpeedMps: dd(
+        'lockRelocateCreditMinSpeedMps',
+        d.lockRelocateCreditMinSpeedMps,
+      ),
+      lockRelocateCreditMotionWindowMs: ii(
+        'lockRelocateCreditMotionWindowMs',
+        d.lockRelocateCreditMotionWindowMs,
+      ),
+      lockRelocateMaxSpeedMps: dd('lockRelocateMaxSpeedMps', d.lockRelocateMaxSpeedMps),
+      odometerGapBridgeAwaitAccurate:
+          m['odometerGapBridgeAwaitAccurate'] as bool? ?? d.odometerGapBridgeAwaitAccurate,
+      odometerGapBridgeAwaitMs: ii('odometerGapBridgeAwaitMs', d.odometerGapBridgeAwaitMs),
+      odometerGapBridgeDopplerEvidence:
+          m['odometerGapBridgeDopplerEvidence'] as bool? ?? d.odometerGapBridgeDopplerEvidence,
+      odometerGapBridgeMinSpeedMps: dd(
+        'odometerGapBridgeMinSpeedMps',
+        d.odometerGapBridgeMinSpeedMps,
+      ),
+      odometerGapBridgeConfirmMs: ii('odometerGapBridgeConfirmMs', d.odometerGapBridgeConfirmMs),
+      postGapConfirmEnabled: m['postGapConfirmEnabled'] as bool? ?? d.postGapConfirmEnabled,
+      postGapConfirmMinGapMs: ii('postGapConfirmMinGapMs', d.postGapConfirmMinGapMs),
+      postGapConfirmWindowMs: ii('postGapConfirmWindowMs', d.postGapConfirmWindowMs),
+      postGapConfirmFixes: ii('postGapConfirmFixes', d.postGapConfirmFixes),
+      postGapConfirmMinMeters: dd('postGapConfirmMinMeters', d.postGapConfirmMinMeters),
+      postGapConfirmAccuracyFactor: dd(
+        'postGapConfirmAccuracyFactor',
+        d.postGapConfirmAccuracyFactor,
+      ),
+      postGapConfirmAgreeMeters: dd('postGapConfirmAgreeMeters', d.postGapConfirmAgreeMeters),
+      postGapConfirmMaxSpeedMps: dd('postGapConfirmMaxSpeedMps', d.postGapConfirmMaxSpeedMps),
+      postGapConfirmTrustDoppler:
+          m['postGapConfirmTrustDoppler'] as bool? ?? d.postGapConfirmTrustDoppler,
+      postGapConfirmTrustAccuracyMeters: dd(
+        'postGapConfirmTrustAccuracyMeters',
+        d.postGapConfirmTrustAccuracyMeters,
+      ),
     );
   }
 }
@@ -1586,6 +1885,12 @@ class MotionConfig {
     this.stationaryDopplerWakeRequiresImu = true,
     this.dopplerWakeImuMinRms = 1.5,
     this.dopplerWakeSustainedMs = 20000,
+    this.stillProbeAfterVehicleWindowMs = 1800000,
+    this.stillProbeAfterVehicleIntervalMs = 120000,
+    this.stillProbeAfterVehicleMode = 'periodicRequest',
+    this.stillProbeVehicleSpeedMps = 4.0,
+    this.stillProbeSignificantMotionWake = true,
+    this.stillProbeSignificantMotionMinGapMs = 60000,
   });
 
   /// Android Activity Recognition Transition API (needs the ACTIVITY_RECOGNITION
@@ -1884,6 +2189,62 @@ class MotionConfig {
   /// is not moving. 0 disables.
   final int dopplerWakeIgnoreAfterAcquireMs;
 
+  /// Still-probe cap after a drive (0.13.5, fix F). For this many ms after the
+  /// last vehicle evidence (a usable GNSS speed of at least
+  /// [stillProbeVehicleSpeedMps] or a `vehicle` activity), the still-probe
+  /// back-off ([stillProbeBackoffEnabled]) is suspended and the probe interval
+  /// is at most [stillProbeAfterVehicleIntervalMs]. A car parked at a light
+  /// or in traffic often moves on without any activity event; with back-off
+  /// at 240–480 s it travelled ~1 km without a fix on 7 Dec (13:20–13:27
+  /// WIB). Default 1800000 (30 min). 0 disables. Android only (iOS has no
+  /// still probe).
+  final int stillProbeAfterVehicleWindowMs;
+
+  /// Longest still-probe interval (ms) inside [stillProbeAfterVehicleWindowMs]
+  /// (default 120000; the effective value is min(this, [stillProbeIntervalMs])
+  /// and at least 10000).
+  final int stillProbeAfterVehicleIntervalMs;
+
+  /// Android: how the still probe runs inside [stillProbeAfterVehicleWindowMs].
+  ///
+  /// * `periodicRequest` (default): while low power is on, the balanced
+  ///   request is replaced by a high-accuracy fused request with interval
+  ///   [stillProbeAfterVehicleIntervalMs] (min interval the same, no
+  ///   batching). Google Play services schedules the GNSS fixes for the
+  ///   foreground service, so the app's own alarms (which Doze defers and
+  ///   some ROMs align to a 5-minute grid; seen on MIUI on 8 Dec 2026) are
+  ///   not needed. The alarm probe stays armed at twice the interval as a
+  ///   fallback.
+  /// * `alarmClock`: keep the balanced request and arm the probe alarm with
+  ///   `AlarmManager.setAlarmClock` (never deferred or aligned, needs the exact
+  ///   alarm permission; Android shows an alarm icon / "next alarm" while it is
+  ///   set).
+  /// * `probe`: 0.13.4 behaviour (balanced request, exact allow-while-idle
+  ///   alarm + timer probes).
+  ///
+  /// Outside the window, and on iOS (no still probe), this has no effect.
+  final String stillProbeAfterVehicleMode;
+
+  /// GNSS speed (m/s) that counts as vehicle evidence for
+  /// [stillProbeAfterVehicleWindowMs] (default 4.0, above brisk walking).
+  final double stillProbeVehicleSpeedMps;
+
+  /// Android: while the balanced (low-power) request is active, arm the
+  /// one-shot `TYPE_SIGNIFICANT_MOTION` wake-up sensor. When it fires (walking,
+  /// cycling or riding in a car) a high-accuracy still probe starts at once
+  /// instead of waiting for the probe timer, and the sensor is re-armed. Uses
+  /// the sensor hub, no permission; devices without the sensor keep the timer
+  /// only. Default true. The sensor reacts to steps, not to a car pulling
+  /// away: on 8 Dec 2026 it never fired while the phone stayed in a parked car
+  /// that then drove off, so it helps when the user walks away, not for a
+  /// seated drive-off (that is what [stillProbeAfterVehicleMode] covers). iOS ignores this (no still probe; CoreLocation and
+  /// CMMotionActivity keep running in low power).
+  final bool stillProbeSignificantMotionWake;
+
+  /// Minimum time (ms) between two probes started by
+  /// [stillProbeSignificantMotionWake] (default 60000).
+  final int stillProbeSignificantMotionMinGapMs;
+
   /// A fix arriving more than this long (ms) after the previous one counts as a
   /// GNSS (re-)acquisition for [dopplerWakeIgnoreAfterAcquireMs].
   final int dopplerAcquireGapMs;
@@ -1990,6 +2351,12 @@ class MotionConfig {
     'stationaryDopplerWakeRequiresImu': stationaryDopplerWakeRequiresImu,
     'dopplerWakeImuMinRms': dopplerWakeImuMinRms,
     'dopplerWakeSustainedMs': dopplerWakeSustainedMs,
+    'stillProbeAfterVehicleWindowMs': stillProbeAfterVehicleWindowMs,
+    'stillProbeAfterVehicleIntervalMs': stillProbeAfterVehicleIntervalMs,
+    'stillProbeAfterVehicleMode': stillProbeAfterVehicleMode,
+    'stillProbeVehicleSpeedMps': stillProbeVehicleSpeedMps,
+    'stillProbeSignificantMotionWake': stillProbeSignificantMotionWake,
+    'stillProbeSignificantMotionMinGapMs': stillProbeSignificantMotionMinGapMs,
   };
 
   /// Builds a MotionConfig from a map; missing keys keep their defaults.
@@ -2102,6 +2469,29 @@ class MotionConfig {
       ),
       dopplerWakeImuMinRms: _dd(m, 'dopplerWakeImuMinRms', d.dopplerWakeImuMinRms),
       dopplerWakeSustainedMs: _ii(m, 'dopplerWakeSustainedMs', d.dopplerWakeSustainedMs),
+      stillProbeAfterVehicleWindowMs: _ii(
+        m,
+        'stillProbeAfterVehicleWindowMs',
+        d.stillProbeAfterVehicleWindowMs,
+      ),
+      stillProbeAfterVehicleIntervalMs: _ii(
+        m,
+        'stillProbeAfterVehicleIntervalMs',
+        d.stillProbeAfterVehicleIntervalMs,
+      ),
+      stillProbeAfterVehicleMode:
+          m['stillProbeAfterVehicleMode'] as String? ?? d.stillProbeAfterVehicleMode,
+      stillProbeVehicleSpeedMps: _dd(m, 'stillProbeVehicleSpeedMps', d.stillProbeVehicleSpeedMps),
+      stillProbeSignificantMotionWake: _bb(
+        m,
+        'stillProbeSignificantMotionWake',
+        d.stillProbeSignificantMotionWake,
+      ),
+      stillProbeSignificantMotionMinGapMs: _ii(
+        m,
+        'stillProbeSignificantMotionMinGapMs',
+        d.stillProbeSignificantMotionMinGapMs,
+      ),
     );
   }
 }

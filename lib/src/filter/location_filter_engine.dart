@@ -65,6 +65,16 @@ enum FilterDecision {
   /// The provisional initial pin was replaced by a better fix. The hop is not
   /// added to the odometer and does not count as motion.
   initialRefine,
+
+  /// Lock relocation ([FilterConfig.lockRelocateEnabled]): consecutive accurate
+  /// fixes that agree with each other far from the pin moved the pinned point
+  /// onto their cluster. The output is the new pin; the motion state is kept.
+  relocated,
+
+  /// Post-gap confirmation ([FilterConfig.postGapConfirmEnabled]): a fix far
+  /// from the stop position after a long gap waits for agreeing fixes; the stop
+  /// position is re-emitted as the held point.
+  postGapHold,
 }
 
 /// Outcome of processing one raw fix: the decision, the raw fix and, when emitted, the filtered output.
@@ -144,7 +154,8 @@ class FilterResult {
       decision != FilterDecision.warmingUp &&
       decision != FilterDecision.pinned &&
       decision != FilterDecision.pinnedRelease &&
-      decision != FilterDecision.startupHold;
+      decision != FilterDecision.startupHold &&
+      decision != FilterDecision.postGapHold;
 
   /// What should be published: the fresh fix, otherwise the held one.
   LocationFix? get emitted => output ?? held;
@@ -267,6 +278,24 @@ class LocationFilterEngine {
   final List<int> _trailDopplerTs = [];
   // Last published point before a gap reset ([FilterConfig.odometerBridgeGap]).
   LocationFix? _gapPin;
+  // Gap bridge waiting for an accurate point / for motion evidence (0.13.5).
+  bool _gapAwaitAccurate = false;
+  int? _gapFirstRawTs; // first raw fix after the gap that set _gapPin
+  int? _gapAwaitSinceMs;
+  LocationFix? _gapBridgePin;
+  LocationFix? _gapBridgeArrival;
+  int _gapBridgeDeadlineMs = 0;
+  // Lock relocation run ([FilterConfig.lockRelocateEnabled]).
+  final List<LocationFix> _relocBuf = [];
+  int? _relocNearTs; // last fix near the pin
+  int? _relocFarSinceTs; // first far fix since then
+  bool _relocDopplerEvidence = false; // usable moving Doppler on an accurate far fix
+  bool _relocMotionEvidence = false; // IMU / activity motion seen during the far episode
+  // Post-gap confirmation ([FilterConfig.postGapConfirmEnabled]).
+  int? _postGapSinceMs;
+  LocationFix? _postGapRef;
+  final List<LocationFix> _postGapBuf = [];
+  bool _postGapNoCredit = false; // confirmed by agreement only: hop not odometered
   // Previous strict fix during warm-up ([FilterConfig.warmUpFastAccuracyMeters]).
   LocationFix? _warmPrevFast;
   LocationFix? _trailPrevRaw; // previous raw fix for the trail consistency check
@@ -318,6 +347,12 @@ class LocationFilterEngine {
 
   /// Number of held fixes produced so far.
   int heldCount = 0;
+
+  /// Locked pins moved by [FilterConfig.lockRelocateEnabled].
+  int relocateCount = 0;
+
+  /// Fixes held by [FilterConfig.postGapConfirmEnabled].
+  int postGapHoldCount = 0;
 
   /// Fixes dropped by the anchor hold (far from a frozen anchor, no motion exit).
   int anchorHeldCount = 0;
@@ -400,6 +435,9 @@ class LocationFilterEngine {
     _warmPrevFast = null;
     _gapPin = null;
     _gapTrail = false;
+    _clearGapBridgeWait();
+    _clearReloc();
+    _endPostGap();
     _lastOutsideAnchorMs = null;
     if (!keepOdometer) {
       _trailDopplerTs.clear();
@@ -631,6 +669,10 @@ class LocationFilterEngine {
     // Evaluate a far Doppler wake *before* a gap reset can drop the pin.
     _maybeFarDopplerWake(fix, ts);
 
+    // Post-gap confirmation: remember the stop position before a reset drops it.
+    final postGapStart =
+        c.postGapConfirmEnabled && prevRawTs != null && ts - prevRawTs >= c.postGapConfirmMinGapMs;
+    final postGapRef = postGapStart ? _lastOutput : null;
     if (_lastTsMs != null && ts - _lastTsMs! > c.resetAfterGapMs) {
       // Keep warm-up / EKF / anchor across a gap while the IMU says still.
       final keep = ic.enabled && motion.imuStill;
@@ -646,12 +688,21 @@ class LocationFilterEngine {
         if (c.odometerBridgeGap &&
             c.odometerPreserveAcrossGap &&
             before != null &&
-            ts - before.timestamp.millisecondsSinceEpoch <= c.odometerGapBridgeMaxMs) {
+            // Measured from the last raw fix: a pinned stop stays the stop position
+            // however old its publish time is (7 Dec 13:10-13:27 WIB).
+            ts - (prevRawTs ?? before.timestamp.millisecondsSinceEpoch) <=
+                c.odometerGapBridgeMaxMs) {
           _gapPin = before;
           _gapTrail = trailBefore;
+          _gapFirstRawTs = ts;
         }
       }
       _clearSpikeState();
+    }
+    if (postGapStart) {
+      _postGapBuf.clear();
+      _postGapRef = postGapRef;
+      _postGapSinceMs = postGapRef == null ? null : ts;
     }
     _noteTrailDoppler(fix, ts);
     _armOnWake(wasLocked: lockedBefore, stillMsBefore: stillMsBefore);
@@ -755,10 +806,12 @@ class LocationFilterEngine {
       }
     }
     if (_shouldPin(ts)) {
-      return _pin(fix);
+      return _maybeRelocate(fix, ts, acc, coarse) ?? _pin(fix);
     }
     if (_releaseGateActive && _config.lockReleaseGateEnabled) {
       if (!_releaseSatisfied(fix, ts, acc) || _imuOnlyFarJumpBlocked(fix, ts, acc)) {
+        final moved = _maybeRelocate(fix, ts, acc, coarse);
+        if (moved != null) return moved;
         return _pin(
           fix,
           decision: FilterDecision.pinnedRelease,
@@ -774,12 +827,18 @@ class LocationFilterEngine {
       if (_config.odometerSkipLockReleaseHop) _skipOdometerHop = true;
     }
     if (_imuOnlyFarJumpBlocked(fix, ts, acc)) {
+      final moved = _maybeRelocate(fix, ts, acc, coarse);
+      if (moved != null) return moved;
       return _pin(
         fix,
         decision: FilterDecision.pinnedRelease,
         detail: 'IMU-only wake after a long still: waiting for activity or Doppler',
       );
     }
+    _clearReloc();
+    // After a long gap, a far fix waits for agreeing fixes (the stop is held).
+    final postGap = _postGapHold(fix, ts, acc);
+    if (postGap != null) return postGap;
     // After a published departure, reset pin-far streaks. Done here so the
     // IMU-only check above can still see a pin-hold that just satisfied.
     _clearPinFarState();
@@ -1515,27 +1574,80 @@ class LocationFilterEngine {
   void _addOdometerCore(LocationFix out, [LocationFix? raw]) {
     final c = _config;
     final ts = out.timestamp.millisecondsSinceEpoch;
+    final bridgePin = _gapBridgePin;
+    if (bridgePin != null) {
+      // A gap bridge waiting for motion evidence ([FilterConfig.odometerGapBridgeConfirmMs]).
+      if (ts > _gapBridgeDeadlineMs) {
+        _clearGapBridgeWait();
+      } else if (motion.state(ts) != MotionState.still &&
+          (_hasMotionTrail(ts, after: _gapBridgeArrival!.timestamp.millisecondsSinceEpoch - 1) ||
+              _gapDopplerEvidence(raw))) {
+        final arrival = _gapBridgeArrival!;
+        _odometer += haversineMeters(
+          bridgePin.latitude,
+          bridgePin.longitude,
+          arrival.latitude,
+          arrival.longitude,
+        );
+        _clearGapBridgeWait();
+      }
+    }
+    if (_postGapNoCredit) {
+      _postGapNoCredit = false;
+      if (_gapPin == null && _lastOutput != null) {
+        _skipOdometerHop = false;
+        _resetOdometerWindow(out);
+        return;
+      }
+    }
     final gapPin = _gapPin;
-    if (gapPin != null && _lastOutput == null) {
-      // First published point after a gap reset ([FilterConfig.odometerBridgeGap]).
-      _gapPin = null;
+    if (gapPin != null && (_lastOutput == null || _gapAwaitAccurate)) {
+      // First (accurate) published point after a gap reset ([FilterConfig.odometerBridgeGap]).
       final cap = c.odometerAccuracyThresholdMeters;
       final acc = out.accuracy ?? double.infinity;
+      final accOk = cap <= 0 || acc <= cap;
+      if (!accOk && c.odometerGapBridgeAwaitAccurate) {
+        // A coarse first point does not consume the bridge
+        // ([FilterConfig.odometerGapBridgeAwaitAccurate]).
+        final since = _gapAwaitSinceMs ??= ts;
+        if (ts - since <= c.odometerGapBridgeAwaitMs) {
+          _gapAwaitAccurate = true;
+          _resetOdometerWindow(out);
+          return;
+        }
+      }
+      // After a deferred (coarse) first point, the motion evidence must come from
+      // fixes after it: a Doppler blip on the coarse fix itself is not enough.
+      final deferredSince = _gapAwaitAccurate ? _gapAwaitSinceMs : null;
+      _gapPin = null;
+      _gapAwaitAccurate = false;
+      _gapAwaitSinceMs = null;
       final dt = (ts - gapPin.timestamp.millisecondsSinceEpoch) / 1000.0;
       final hop = haversineMeters(gapPin.latitude, gapPin.longitude, out.latitude, out.longitude);
-      final ok =
+      final geometryOk =
           dt > 0 &&
-          (cap <= 0 || acc <= cap) &&
+          accOk &&
           hop > math.max(acc, c.odometerSkipHopMaxMeters * 0.25) &&
-          hop / dt <= c.maxSpeedKmh / 3.6 &&
-          (_hasMotionTrail(ts) || _gapTrail) &&
-          motion.state(ts) != MotionState.still;
+          hop / dt <= c.maxSpeedKmh / 3.6;
+      // The post-gap trail must start after the first post-gap fix: a Doppler
+      // blip on that (often coarse, held or deferred) fix alone is not travel.
+      final after = math.max(deferredSince ?? 0, _gapFirstRawTs ?? 0);
+      final evidence =
+          (after > 0 ? _hasMotionTrail(ts, after: after) : _hasMotionTrail(ts)) ||
+          _gapTrail ||
+          _gapDopplerEvidence(raw);
+      _gapFirstRawTs = null;
+      final ok = geometryOk && evidence && motion.state(ts) != MotionState.still;
       _gapTrail = false;
       if (ok) {
         _odometer += hop;
         _largeHopPin = gapPin;
         _largeHopDist = hop;
         _largeHopTrail = true;
+      } else if (geometryOk && c.odometerGapBridgeConfirmMs > 0) {
+        _gapBridgePin = gapPin;
+        _gapBridgeArrival = out;
+        _gapBridgeDeadlineMs = ts + c.odometerGapBridgeConfirmMs;
       }
       _resetOdometerWindow(out);
       return;
@@ -1543,6 +1655,8 @@ class LocationFilterEngine {
     if (gapPin != null) {
       _gapPin = null;
       _gapTrail = false;
+      _gapAwaitAccurate = false;
+      _gapAwaitSinceMs = null;
     }
     if (_skipOdometerHop) {
       _skipOdometerHop = false;
@@ -1838,6 +1952,276 @@ class LocationFilterEngine {
     );
   }
 
+  void _clearGapBridgeWait() {
+    _gapFirstRawTs = null;
+    _gapAwaitAccurate = false;
+    _gapAwaitSinceMs = null;
+    _gapBridgePin = null;
+    _gapBridgeArrival = null;
+    _gapBridgeDeadlineMs = 0;
+  }
+
+  /// A usable moving GNSS speed on [raw] ([FilterConfig.odometerGapBridgeDopplerEvidence]).
+  bool _gapDopplerEvidence(LocationFix? raw) {
+    if (!_config.odometerGapBridgeDopplerEvidence || raw == null) return false;
+    final v = raw.speed;
+    if (v == null) return false;
+    final minV = math.max(_config.odometerGapBridgeMinSpeedMps, motion.config.gnssMovingSpeedMps);
+    if (v < minV) return false;
+    final va = raw.speedAccuracy;
+    return va == null || va <= 0 || motion.config.isUsableDopplerSpeed(v, va);
+  }
+
+  void _endPostGap() {
+    _postGapSinceMs = null;
+    _postGapRef = null;
+    _postGapBuf.clear();
+    _postGapNoCredit = false;
+  }
+
+  /// [FilterConfig.postGapConfirmEnabled]: holds the stop position while a far
+  /// fix after a long gap is not yet confirmed by agreeing fixes.
+  FilterResult? _postGapHold(LocationFix fix, int ts, double acc) {
+    final c = _config;
+    final since = _postGapSinceMs;
+    final ref = _postGapRef;
+    if (!c.postGapConfirmEnabled || since == null || ref == null) return null;
+    if (ts - since > c.postGapConfirmWindowMs || c.postGapConfirmFixes <= 1) {
+      _endPostGap();
+      return null;
+    }
+    final d = haversineMeters(ref.latitude, ref.longitude, fix.latitude, fix.longitude);
+    if (d <= math.max(c.postGapConfirmMinMeters, c.postGapConfirmAccuracyFactor * acc)) {
+      _endPostGap();
+      return null;
+    }
+    if (c.postGapConfirmTrustDoppler &&
+        fix.accuracy != null &&
+        acc <= c.postGapConfirmTrustAccuracyMeters) {
+      final v = fix.speed;
+      final va = fix.speedAccuracy;
+      if (v != null &&
+          va != null &&
+          va > 0 &&
+          v >= math.max(2.0, motion.config.gnssMovingSpeedMps) &&
+          motion.config.isUsableDopplerSpeed(v, va)) {
+        _endPostGap();
+        return null;
+      }
+    }
+    if (_postGapBuf.isNotEmpty) {
+      final last = _postGapBuf.last;
+      final dt = (ts - last.timestamp.millisecondsSinceEpoch) / 1000.0;
+      final step = haversineMeters(last.latitude, last.longitude, fix.latitude, fix.longitude);
+      final near = math.max(c.postGapConfirmAgreeMeters, (last.accuracy ?? acc) + acc);
+      final agree = step <= near || (dt > 0 && step / dt <= c.postGapConfirmMaxSpeedMps);
+      if (!agree) _postGapBuf.clear();
+    }
+    _postGapBuf.add(fix);
+    if (_postGapBuf.length >= c.postGapConfirmFixes) {
+      final firstTs = _postGapBuf.first.timestamp.millisecondsSinceEpoch;
+      _endPostGap();
+      // Agreement alone shows where the phone is, not that it travelled: the
+      // hop from the stop is odometered only on a moving-Doppler trail after
+      // the first held fix (or by the gap bridge after a reset).
+      _postGapNoCredit = !_hasMotionTrail(ts, after: firstTs);
+      return null;
+    }
+    postGapHoldCount++;
+    return _holdAt(
+      ref,
+      fix,
+      FilterDecision.postGapHold,
+      'post-gap: ${d.toStringAsFixed(0)} m from the stop, '
+      '${_postGapBuf.length}/${c.postGapConfirmFixes} agreeing fixes',
+    );
+  }
+
+  /// Re-emits [ref] as the held point for [fix] (does not change the output).
+  FilterResult _holdAt(LocationFix ref, LocationFix fix, FilterDecision decision, String detail) {
+    final ts = fix.timestamp.millisecondsSinceEpoch;
+    final held = _annotate(
+      ref.copyWith(
+        timestamp: fix.timestamp,
+        rawLatitude: fix.latitude,
+        rawLongitude: fix.longitude,
+        rawAccuracy: fix.accuracy,
+        quality: FixQuality.held,
+        ageMs: ts - ref.timestamp.millisecondsSinceEpoch,
+        motionState: motion.state(ts).name,
+        activity: motion.activity,
+      ),
+      decision,
+      raw: fix,
+    );
+    heldCount++;
+    return FilterResult(decision, _annotate(fix, decision), null, null, held, detail);
+  }
+
+  void _clearReloc() {
+    _relocBuf.clear();
+    _relocNearTs = null;
+    _relocFarSinceTs = null;
+    _relocDopplerEvidence = false;
+    _relocMotionEvidence = false;
+  }
+
+  /// Weighted centre (lat, lng) and best accuracy of the relocation run.
+  (double, double, double) _relocCentre() {
+    var sw = 0.0;
+    var lat = 0.0;
+    var lng = 0.0;
+    var best = double.infinity;
+    for (final f in _relocBuf) {
+      final a = math.max(f.accuracy ?? _config.lockRelocateMaxAccuracyMeters, 1.0);
+      final w = 1 / (a * a);
+      sw += w;
+      lat += f.latitude * w;
+      lng += f.longitude * w;
+      if (a < best) best = a;
+    }
+    return (lat / sw, lng / sw, best);
+  }
+
+  bool _relocAgrees() {
+    final (lat, lng, _) = _relocCentre();
+    final r = _config.lockRelocateClusterMeters;
+    for (final f in _relocBuf) {
+      if (haversineMeters(lat, lng, f.latitude, f.longitude) > r) return false;
+    }
+    return true;
+  }
+
+  /// [FilterConfig.lockRelocateEnabled]: moves a locked pin onto a run of
+  /// agreeing accurate far fixes. Returns null when the pin stays.
+  FilterResult? _maybeRelocate(LocationFix fix, int ts, double acc, bool coarse) {
+    final c = _config;
+    if (!c.lockRelocateEnabled || c.lockRelocateMinFixes <= 0) return null;
+    final pin = _lastOutput;
+    if (pin == null) {
+      _relocBuf.clear();
+      return null;
+    }
+    final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
+    if (d <= c.lockRelocateMinDistanceMeters) {
+      // Near the pin: the teleport guard measures from here.
+      _relocNearTs = ts;
+      _relocFarSinceTs = null;
+      _relocDopplerEvidence = false;
+      _relocMotionEvidence = false;
+      _relocBuf.clear();
+      return null;
+    }
+    if (d <= math.max(c.lockRelocateMinDistanceMeters, c.lockRelocateAccuracyFactor * acc)) {
+      _relocBuf.clear();
+      return null;
+    }
+    _relocFarSinceTs ??= ts;
+    _noteRelocEvidence(fix, ts, acc, coarse);
+    // An inaccurate fix neither counts nor breaks the run.
+    if (coarse || fix.accuracy == null || acc > c.lockRelocateMaxAccuracyMeters) return null;
+    _relocBuf.add(fix);
+    while (_relocBuf.isNotEmpty &&
+        ts - _relocBuf.first.timestamp.millisecondsSinceEpoch > c.lockRelocateMaxSpanMs) {
+      _relocBuf.removeAt(0);
+    }
+    while (_relocBuf.length > 1 && !_relocAgrees()) {
+      _relocBuf.removeAt(0);
+    }
+    if (_relocBuf.length < c.lockRelocateMinFixes) return null;
+    final (lat, lng, best) = _relocCentre();
+    final moved = haversineMeters(pin.latitude, pin.longitude, lat, lng);
+    if (c.lockRelocateMaxSpeedMps > 0) {
+      // Teleport guard: how fast would the phone have had to move to get there?
+      final nearTs = _relocNearTs ?? pin.timestamp.millisecondsSinceEpoch;
+      final dt = ((_relocFarSinceTs ?? ts) - nearTs) / 1000.0;
+      if (dt <= 0 || moved / dt > c.lockRelocateMaxSpeedMps) return null;
+    }
+    final n = _relocBuf.length;
+    // Credit the distance only when the episode showed the phone moving:
+    // stationary indoor fixes can agree on a point far from a stale pin.
+    final credit =
+        c.lockRelocateCreditOdometer &&
+        (!c.lockRelocateCreditRequiresMotion || _relocHasMotionEvidence());
+    _clearReloc();
+    _relocNearTs = ts;
+    if (c.ekfEnabled) {
+      _ekf.reinitAt(latitude: lat, longitude: lng, accuracy: best, timestampMs: ts);
+    }
+    if (_anchored) {
+      _anchorLat = lat;
+      _anchorLng = lng;
+      _outside = 0;
+      _trail.clear();
+      _far.clear();
+    }
+    final out = fix.copyWith(
+      latitude: lat,
+      longitude: lng,
+      accuracy: best,
+      speed: 0,
+      filtered: true,
+      rawLatitude: fix.latitude,
+      rawLongitude: fix.longitude,
+      rawAccuracy: fix.accuracy,
+      quality: _quality(fix, false),
+      ageMs: 0,
+      stationary: true,
+      motionState: motion.state(ts).name,
+      activity: motion.activity,
+    );
+    _clearPendingHop();
+    if (credit) _odometer += moved;
+    _resetOdometerWindow(out);
+    final done = _annotate(out, FilterDecision.relocated, raw: fix);
+    _sessionHasPublished = true;
+    _lastOutput = done;
+    _lastGood = fix;
+    _lastNearPinTs = ts;
+    _geofenceBlocked = false;
+    _geofenceFar = 0;
+    _startupHoldOrigin = null;
+    _clearReleaseState();
+    _clearPinFarState();
+    relocateCount++;
+    return FilterResult(
+      FilterDecision.relocated,
+      _annotate(fix, FilterDecision.relocated),
+      done,
+      null,
+      null,
+      'lock relocated ${moved.toStringAsFixed(0)} m onto $n agreeing fixes'
+      '${credit ? ' (odometered)' : (c.lockRelocateCreditOdometer ? ' (not odometered: no motion evidence)' : '')}',
+    );
+  }
+
+  /// Records motion evidence of the current relocation episode: a usable
+  /// Doppler speed of at least [FilterConfig.lockRelocateCreditMinSpeedMps] on
+  /// an accurate fix with enough satellites (not a network fix with a made-up
+  /// speed), or IMU / activity motion (the fix's own IMU RMS at or above
+  /// [MotionConfig.dopplerWakeImuMinRms], or [MotionTracker.hasRecentMotion]).
+  void _noteRelocEvidence(LocationFix fix, int ts, double acc, bool coarse) {
+    final c = _config;
+    final v = fix.speed;
+    final sats = fix.usedInFix;
+    final minSats = c.lockReleaseFarDopplerMinSatellites;
+    if (!coarse &&
+        v != null &&
+        v >= c.lockRelocateCreditMinSpeedMps &&
+        acc <= c.lockRelocateMaxAccuracyMeters &&
+        (minSats <= 0 || sats == null || sats >= minSats) &&
+        motion.config.isUsableDopplerSpeed(v, fix.speedAccuracy)) {
+      _relocDopplerEvidence = true;
+    }
+    final imu = fix.imuRms;
+    if ((imu != null && imu >= motion.config.dopplerWakeImuMinRms) ||
+        motion.hasRecentMotion(ts, withinMs: c.lockRelocateCreditMotionWindowMs)) {
+      _relocMotionEvidence = true;
+    }
+  }
+
+  bool _relocHasMotionEvidence() => _relocDopplerEvidence || _relocMotionEvidence;
+
   bool _shouldPin(int ts) => motion.config.stationaryLockEnabled && motion.isStationaryLocked;
 
   /// Re-emit the last published point; do not let this raw fix move the output.
@@ -2102,10 +2486,18 @@ class LocationFilterEngine {
     final v = fix.speed;
     if (v == null || v < _config.lockReleaseFastSpeedMps) return false;
     if (!motion.config.isUsableDopplerSpeed(v, fix.speedAccuracy)) return false;
+    // A coarse network fix can carry a fused speed (8 Dec 2026: 70 m, 0
+    // satellites, 23.8 m/s indoors). Only trust a GNSS-quality fix.
+    final maxAcc = _config.lockReleaseFarDopplerMaxAccuracyMeters;
+    if (maxAcc > 0 && acc > maxAcc) return false;
+    final minSats = _config.lockReleaseFarDopplerMinSatellites;
+    final sats = fix.usedInFix;
+    if (minSats > 0 && sats != null && sats < minSats) return false;
     final pin = _lastOutput ?? _lastGood;
     if (pin == null) return false;
     final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
-    return d >= minD;
+    final factor = _config.lockReleaseFarDopplerAccuracyFactor;
+    return d >= math.max(minD, factor > 0 ? factor * acc : 0.0);
   }
 
   /// Wake a still lock on a far, usable Doppler fix (see [_farDopplerRelease]).

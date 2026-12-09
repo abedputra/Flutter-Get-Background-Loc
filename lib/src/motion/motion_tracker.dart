@@ -120,6 +120,8 @@ class MotionTracker {
   int? _lastSpeedSampleTs;
   int? _lastMovingDopplerTs;
   int? _acquireTs;
+  // Last vehicle evidence (MotionConfig.stillProbeAfterVehicleWindowMs).
+  int? _lastVehicleTs;
 
   // Wakes out of the stationary lock (still -> moving).
   int _wakeCount = 0;
@@ -234,6 +236,7 @@ class MotionTracker {
     _lastSpeedSampleTs = null;
     _lastMovingDopplerTs = null;
     _acquireTs = null;
+    _lastVehicleTs = null;
     _wakeCount = 0;
     _lastWakeSource = null;
     _lastWakeTs = null;
@@ -358,6 +361,7 @@ class MotionTracker {
   /// and the last IMU window (if any) is still. Not used when AR is silent or dead.
   bool probeBackoffAgreed(int ts) {
     if (!_c.stillProbeBackoffEnabled) return false;
+    if (afterVehicleProbeCap(ts)) return false;
     if (!isStationaryLocked) return false;
     if (activityDeadAt(ts) || activityUnavailable) return false;
     if (!activityStill || (_activityConfidence ?? 0) < _c.activityKeepaliveMinConfidence) {
@@ -365,6 +369,30 @@ class MotionTracker {
     }
     if (_lastImuRms != null && _lastImuRms! > _c.imuStillRms) return false;
     return true;
+  }
+
+  /// Last vehicle evidence (usable GNSS speed of at least
+  /// [MotionConfig.stillProbeVehicleSpeedMps] or a vehicle activity), if any.
+  int? get lastVehicleTs => _lastVehicleTs;
+
+  /// Inside [MotionConfig.stillProbeAfterVehicleWindowMs] after the last
+  /// vehicle evidence: the still-probe back-off is suspended.
+  bool afterVehicleProbeCap(int ts) {
+    final w = _c.stillProbeAfterVehicleWindowMs;
+    final last = _lastVehicleTs;
+    return w > 0 && last != null && ts >= last && ts - last <= w;
+  }
+
+  /// Still-probe interval (ms) to request inside the after-vehicle window, or
+  /// null outside it (or when probes are off).
+  int? afterVehicleProbeIntervalMs(int ts) {
+    if (!afterVehicleProbeCap(ts)) return null;
+    final base = _c.stillProbeIntervalMs;
+    if (base <= 0) return null;
+    final cap = _c.stillProbeAfterVehicleIntervalMs;
+    if (cap <= 0) return null;
+    final v = math.min(base, cap);
+    return v < 10000 ? 10000 : v;
   }
 
   /// Startup publish hold: armed once IMU or activity has reported still, and
@@ -415,6 +443,12 @@ class MotionTracker {
         mps >= math.max(_c.gnssMovingSpeedMps, _c.highAccuracyBoostMinSpeedMps) &&
         _c.isUsableDopplerSpeed(mps, accuracy)) {
       _lastMovingDopplerTs = ts;
+    }
+    if (mps != null &&
+        _c.stillProbeVehicleSpeedMps > 0 &&
+        mps >= _c.stillProbeVehicleSpeedMps &&
+        _c.isUsableDopplerSpeed(mps, accuracy)) {
+      _lastVehicleTs = ts;
     }
     if (_c.dopplerWakeIgnoreAfterAcquireMs > 0 &&
         _acquireTs != null &&
@@ -513,6 +547,7 @@ class MotionTracker {
     final t = type.toLowerCase();
     if (entering) {
       _activity = t;
+      if (isVehicleActivity(t)) _lastVehicleTs = ts;
       if (isMovingActivity(t)) {
         _maybeAcceptMovingActivity(t, ts);
       } else if (_stillActivities.contains(t)) {

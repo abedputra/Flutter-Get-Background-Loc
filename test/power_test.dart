@@ -33,6 +33,7 @@ class SpyPlatform extends FlutterGetBackgroundLocPlatform with MockPlatformInter
     String? iosAccuracy,
     bool? stillProbeBackoffActive,
     int? stillProbeIntervalMs,
+    bool? stillProbeAfterVehicle,
   }) async {
     priorities.add((priority, intervalMs, minDistanceMeters, iosAccuracy));
     return true;

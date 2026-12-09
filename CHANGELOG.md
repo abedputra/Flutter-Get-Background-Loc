@@ -1,6 +1,6 @@
 ## 0.13.5
 
-Fixes from the 29 Nov, 30 Nov, 2 Dec, 3 Dec and 4 Dec 2026 field data (real-data replays through
+Fixes from the 29 Nov, 30 Nov, 2 Dec, 3 Dec, 4 Dec and 7 Dec 2026 field data (real-data replays through
 the full pipeline; the 3 Dec run was about 3 h and 146 km with a field-test build of this version,
 the 4 Dec run about 2 h 12 min and 114 km with a later build of it; before -> after numbers compare
 those builds with this release). Every behaviour change is
@@ -30,7 +30,7 @@ configurable; defaults are documented in
   171.8 m); the 12:53 WIB 50 m creep is now counted. Indoor Doppler ghosts and the 1.5 km lone
   bad fix stay at 0 m.
 * **Odometer gap bridge.** New `filter.odometerBridgeGap` (default **`true`**) and
-  `odometerGapBridgeMaxMs` (5 min). With `odometerPreserveAcrossGap`, the straight line across
+  `odometerGapBridgeMaxMs` (15 min, measured from the last raw fix; see *Gap credit* below). With `odometerPreserveAcrossGap`, the straight line across
   a gap reset is credited (pending confirmation) when a moving-Doppler trail exists, the motion
   state is not still and the implied speed is below `maxSpeedKmh`. 3 Dec 13:13-13:16 WIB:
   179 m that a reset had dropped is kept.
@@ -112,6 +112,122 @@ configurable; defaults are documented in
   within a few metres, and Competitor A received the same 5 s fixes. Priority already
   switches to high accuracy on the motion wake, so no priority or filter change was made
   for those; the real pull-away a few minutes later is covered by the gate relief above.
+
+From the 7 Dec 2026 field test (about 6 h, a mall walk, four drives and two parked stops;
+before -> after = replay of the recorded raw fixes with this version before and after these
+fixes; reference = the phone's own raw fixes, not ground truth):
+
+* **Lock relocation (fix E).** New `filter.lockRelocateEnabled` (default **`true`**),
+  `lockRelocateMinFixes` (**3**), `lockRelocateMinDistanceMeters` (**150 m**),
+  `lockRelocateAccuracyFactor` (**10**), `lockRelocateMaxAccuracyMeters` (**15 m**),
+  `lockRelocateClusterMeters` (**50 m**), `lockRelocateMaxSpanMs` (**180 s**),
+  `lockRelocateMaxSpeedMps` (**15 m/s**) and `lockRelocateCreditOdometer` (**`true`**). While the
+  stationary lock (or the lock-release gate) holds the published point, three consecutive
+  accurate fixes that agree with each other and lie far from the pin move the pin onto them
+  (new decision `FilterDecision.relocated`); the motion state is not changed and the move is
+  credited to the odometer when it is seen. A teleport guard (speed from the last near-pin fix
+  to the first far fix) keeps indoor jumps out. 7 Dec 12:57-13:00 WIB, the phone carried
+  ~300 m to the car under a silent still lock: 21 accurate fixes were pinned for 3 min and the
+  distance came later as one 316.6 m hop; replay now relocates at 12:58:07 (302 m credited in
+  the walk window instead of as a jump at the drive start). Still days stay at 0 m.
+* **Still-probe cap after a drive and a significant-motion wake (fix F, Android).** New
+  `motion.stillProbeAfterVehicleWindowMs` (default **30 min**, `0` = off),
+  `stillProbeAfterVehicleIntervalMs` (**120 s**) and `stillProbeVehicleSpeedMps` (**4.0 m/s**):
+  for 30 min after the last vehicle evidence (GNSS speed >= 4 m/s or a `vehicle` activity) the
+  probe back-off is suspended and the interval is at most 120 s. On 7 Dec the back-off had
+  grown to 240-480 s at a 17 min stop and the car moved ~1 km without a fix (13:20-13:27 WIB).
+  New `motion.stillProbeSignificantMotionWake` (default **`true`**) and
+  `stillProbeSignificantMotionMinGapMs` (**60 s**): while low power is active the one-shot
+  `TYPE_SIGNIFICANT_MOTION` wake-up sensor is armed and starts a probe at once when it fires
+  (no permission; devices without the sensor keep the timer only). iOS has no still probe and
+  ignores these keys. Not visible in a replay: needs a field test.
+* **Gap credit.** New `filter.odometerGapBridgeAwaitAccurate` (default **`true`**),
+  `odometerGapBridgeAwaitMs` (**60 s**), `odometerGapBridgeDopplerEvidence` (**`true`**),
+  `odometerGapBridgeMinSpeedMps` (**2.0 m/s**) and `odometerGapBridgeConfirmMs` (**30 s**);
+  `odometerGapBridgeMaxMs` is now measured from the last raw fix (default **15 min**, was 5 min
+  from the last published point, so a pinned stop could never be bridged). A coarse first
+  post-gap point no longer consumes the bridge, and usable moving Doppler after the gap counts
+  as evidence also while the state is `moving`; the post-gap trail must start after the first
+  post-gap fix, so a Doppler blip on that fix alone is not travel. 7 Dec drive 2 (13:27:38-13:49:54
+  WIB): 6,911.1 m -> 7,893.7 m (live 7,900.7 m with a late 1,074 m hop; Competitor A 7,964.4 m).
+* **Post-gap confirmation (fix G).** New `filter.postGapConfirmEnabled` (default **`true`**),
+  `postGapConfirmMinGapMs` (**120 s**), `postGapConfirmWindowMs` (**120 s**),
+  `postGapConfirmFixes` (**3**), `postGapConfirmMinMeters` (**50 m**),
+  `postGapConfirmAccuracyFactor` (**2**), `postGapConfirmAgreeMeters` (**30 m**),
+  `postGapConfirmMaxSpeedMps` (**50 m/s**), `postGapConfirmTrustDoppler` (**`true`**) and
+  `postGapConfirmTrustAccuracyMeters` (**10 m**). After a raw-fix gap of 2 min or more, a fix far
+  from the stop position is published only when three consecutive fixes agree (or one accurate
+  fix carries usable moving Doppler); until then the stop stays the held point (new decision
+  `FilterDecision.postGapHold`). An agreement-only confirmation is not odometered without a
+  moving trail. 7 Dec 18:31:58 WIB, after a 20 min gap: a single 29.5 m fix 331 m from the stop
+  was published and stayed 39 s; replay holds the stop and the wrong point lasts 10 s
+  (18:32:10-18:32:20).
+* **Guardrails (replay, all field days).** Still days 0 m (unchanged), real stops 0 m
+  (unchanged), treadmill 44.0 m (unchanged); 29 Nov, 30 Nov, 2 Dec, 3 Dec odometer unchanged,
+  4 Dec -0.4 m; 7 Dec 26,824.7 m -> 27,803.9 m. Lag and sideways p95 unchanged or better.
+
+From the 8 Dec 2026 field test (about 2 h 20 min of drives and parked stops; before ->
+after = replay of the recorded raw fixes of every field day with this version before and after
+these fixes; reference = the phone's own raw fixes, not ground truth):
+
+* **Far-Doppler release needs a GNSS-quality fix (fix H).** New
+  `filter.lockReleaseFarDopplerMaxAccuracyMeters` (default **20 m**, `0` = off),
+  `lockReleaseFarDopplerMinSatellites` (**4**, checked only when the platform reports
+  `usedInFix`; `0` = off) and `lockReleaseFarDopplerAccuracyFactor` (**2.0**): the one-fix
+  far-Doppler release / wake (`lockReleaseFarDopplerMeters`) now also needs accuracy <= 20 m,
+  at least 4 satellites used, and a distance from the pin of at least
+  max(`lockReleaseFarDopplerMeters`, 2 x accuracy). 8 Dec 09:36:54 WIB, indoors after parking:
+  one fused fix with 70 m accuracy, 0 satellites and a fused speed of 23.8 m/s (speed accuracy
+  1.5 m/s) woke the still lock; replay now keeps it still. The moving-Doppler high-accuracy
+  boost (`motion.highAccuracyOnMovingDoppler`) still reacts to that fix, so the request goes to
+  high accuracy for `highAccuracyBoostMs` without leaving still.
+* **Still probe after a drive survives Doze and ROM alarm alignment (fix F follow-up,
+  Android).** New `motion.stillProbeAfterVehicleMode` (default **`periodicRequest`**; also
+  `alarmClock` and `probe` = the earlier behaviour). On 8 Dec the exact allow-while-idle probe
+  alarm was put on a 5-minute grid by the ROM (MIUI alarm dump: requested times 08:52:36,
+  08:57:36, 09:02:36, ...), and a seated drive-off after a park was seen only when the next
+  aligned probe ran. With `periodicRequest`, inside `stillProbeAfterVehicleWindowMs` (30 min)
+  the low-power request becomes a high-accuracy fused request with interval and minimum
+  interval `stillProbeAfterVehicleIntervalMs` (120 s), no distance filter and no batching, so
+  Google Play services schedules the fixes for the foreground service; the alarm probe stays as
+  a fallback at twice that interval. `alarmClock` keeps the balanced request and arms the probe
+  alarm with `AlarmManager.setAlarmClock` (not deferred or aligned; needs the exact-alarm
+  permission, and Android shows the next-alarm indicator while it is set). Providers other than
+  fused (`providerMode: 'gps'`) use the probe. Battery (estimate, not measured): the 0.13.4 probe
+  keeps GNSS on about 20 s of every ~140 s (~14 %); a 120 s high-accuracy request costs a few
+  seconds of GNSS per fix if the provider duty-cycles the receiver (~2-5 %), but up to
+  continuous GNSS for the 30 min window if it does not. See
+  [`doc/motion-and-power.md`](doc/motion-and-power.md). Not visible in a replay: needs a field
+  test.
+* **Probe alarm re-armed after a recent fix (fix F follow-up, Android).** When the probe timer
+  re-posts itself because a fix arrived recently, the probe alarm is re-armed too, and a fix in
+  low power moves the alarm out instead of cancelling it. Before, the fix cancelled the alarm
+  and only the `Handler` timer (deferred while the CPU sleeps) was left.
+* **Significant motion is a walk-away wake, not a drive-off wake.** On 8 Dec the sensor fired
+  only while walking or driving, never when the phone stayed seated in a parked car that then
+  drove off. `motion.stillProbeSignificantMotionWake` stays on (default **`true`**); the docs
+  now say what it covers.
+* **Lock relocation credits distance only with motion evidence (fix E follow-up).** New
+  `filter.lockRelocateCreditRequiresMotion` (default **`true`**),
+  `lockRelocateCreditMinSpeedMps` (**1.0 m/s**, the same as `motion.gnssMovingSpeedMps`) and
+  `lockRelocateCreditMotionWindowMs` (**30 s**). A relocation (fix E) still moves the published
+  point after three agreeing accurate far fixes, but the straight-line distance is added to the
+  odometer only when the far episode shows motion: a usable Doppler speed of at least 1.0 m/s
+  on an accurate far fix (accuracy <= `lockRelocateMaxAccuracyMeters`, at least
+  `lockReleaseFarDopplerMinSatellites` satellites when reported), or IMU / activity motion (a far
+  fix with IMU RMS >= `motion.dopplerWakeImuMinRms`, or a motion / moving-activity event within
+  30 s). A relocation without evidence says `not odometered: no motion evidence` in the decision
+  detail. 7 Dec 18:32:08 WIB (indoors at home, speed 0, IMU quiet, activity still): the 323 m
+  relocation no longer adds 323 m. `false` credits every relocation as before. The 7 Dec 12:58:07
+  start walk (302 m, motion state already left still) and 17:39:15 (228 m, Doppler 1.38 m/s and
+  IMU 2.3-3.0 on the approach fixes) still credit. A separate "motion trail" signal is not
+  used.
+* **Guardrails (replay, all field days).** Still days 0 m, real stops 0 m, treadmill 44.0 m
+  (unchanged); 29 Nov, 30 Nov, 2 Dec, 3 Dec, 4 Dec and 8 Dec odometer unchanged. 7 Dec
+  27,803.9 m -> 27,766.9 m (the 18:31:58 WIB 0-satellite fix no longer wakes the lock; the
+  18:32:08 relocation moves the point without distance; arrival-stop odometer 109.4 m -> 72.4 m
+  in the replay window 17:55:38-18:36:35, live app 62.9 m). Published jumps
+  (> 30 m within 2 s) 7 Dec 18 -> 13. Lag and sideways p95 unchanged.
 
 ## 0.13.4
 

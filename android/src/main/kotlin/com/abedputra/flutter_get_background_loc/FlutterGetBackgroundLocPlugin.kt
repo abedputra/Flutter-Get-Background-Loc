@@ -144,6 +144,7 @@ class FlutterGetBackgroundLocPlugin :
                         (call.argument<Number>("minDistanceMeters") ?: 0).toFloat(),
                         call.argument<Boolean>("stillProbeBackoffActive"),
                         call.argument<Number>("stillProbeIntervalMs")?.toLong(),
+                        call.argument<Boolean>("stillProbeAfterVehicle"),
                     ),
                 )
                 "setActivityType" -> result.success(true) // iOS only: no-op on Android

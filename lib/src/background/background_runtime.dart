@@ -187,6 +187,7 @@ class BackgroundRuntime {
 
   bool _lowPower = false;
   bool _probeBackoffActive = false;
+  int? _probeIntervalMs;
 
   /// Switches the native location priority between high accuracy and the balanced / sparse
   /// "low power" mode (`motion.balancedWhileStill`): low power while the motion state is
@@ -201,9 +202,13 @@ class BackgroundRuntime {
     final d = p.lowPowerDecision(ts);
     final wanted = d.lowPower;
     final backoff = d.probeBackoff;
-    if (wanted == _lowPower && backoff == _probeBackoffActive) return;
+    final interval = d.probeIntervalMs;
+    if (wanted == _lowPower && backoff == _probeBackoffActive && interval == _probeIntervalMs) {
+      return;
+    }
     _lowPower = wanted;
     _probeBackoffActive = backoff;
+    _probeIntervalMs = interval;
     await _safe(
       () => platform.setLocationPriority(
         wanted ? 'balanced' : 'high',
@@ -211,7 +216,8 @@ class BackgroundRuntime {
         minDistanceMeters: wanted ? m.stillMinDistanceMeters : 0,
         iosAccuracy: wanted ? m.stillIosAccuracy : null,
         stillProbeBackoffActive: backoff,
-        stillProbeIntervalMs: backoff ? null : m.stillProbeIntervalMs,
+        stillProbeIntervalMs: backoff ? null : (interval ?? m.stillProbeIntervalMs),
+        stillProbeAfterVehicle: d.afterVehicle,
       ),
     );
   }

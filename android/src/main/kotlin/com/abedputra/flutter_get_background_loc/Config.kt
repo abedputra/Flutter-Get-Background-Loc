@@ -8,6 +8,9 @@ internal fun JSONObject.str(key: String): String? = if (isNull(key)) null else o
 internal fun JSONObject.obj(key: String): JSONObject? = if (isNull(key)) null else optJSONObject(key)
 
 /** Converts org.json values to platform-channel friendly Kotlin types. */
+/** Accepted `motion.stillProbeAfterVehicleMode` values. */
+internal val STILL_PROBE_AFTER_VEHICLE_MODES = setOf("periodicRequest", "alarmClock", "probe")
+
 internal object JsonUtil {
     fun toMap(o: JSONObject): Map<String, Any?> {
         val out = HashMap<String, Any?>()
@@ -211,6 +214,16 @@ internal data class ServiceConfig(
     val stillProbeBackoffEnabled: Boolean = true,
     val stillProbeMaxIntervalMs: Long = 900_000,
     val stillProbeUseExactAlarm: Boolean = true,
+    /** Arm the significant-motion wake-up sensor while low power (starts a probe when it fires). */
+    val stillProbeSignificantMotionWake: Boolean = true,
+    /** Minimum time between two probes started by the significant-motion sensor. */
+    val stillProbeSignificantMotionMinGapMs: Long = 60_000,
+    /**
+     * Still probe inside the Dart after-vehicle window: `periodicRequest` (high-accuracy fused
+     * request at the probe interval), `alarmClock` (probe alarm via setAlarmClock) or `probe`
+     * (0.13.4 behaviour). Unknown values fall back to `probe`.
+     */
+    val stillProbeAfterVehicleMode: String = "periodicRequest",
     /** Keep GNSS full-tracking measurements while the balanced/still priority is active. */
     val fullTrackingWhileStill: Boolean = false,
     val notification: NotificationSettings = NotificationSettings(),
@@ -267,6 +280,12 @@ internal data class ServiceConfig(
                     ?: d.stillProbeMaxIntervalMs).coerceAtLeast(10_000),
                 stillProbeUseExactAlarm = o.obj("motion")?.optBoolean("stillProbeUseExactAlarm", d.stillProbeUseExactAlarm)
                     ?: d.stillProbeUseExactAlarm,
+                stillProbeSignificantMotionWake = o.obj("motion")?.optBoolean("stillProbeSignificantMotionWake", d.stillProbeSignificantMotionWake)
+                    ?: d.stillProbeSignificantMotionWake,
+                stillProbeSignificantMotionMinGapMs = (o.obj("motion")?.optLong("stillProbeSignificantMotionMinGapMs", d.stillProbeSignificantMotionMinGapMs)
+                    ?: d.stillProbeSignificantMotionMinGapMs).coerceAtLeast(10_000),
+                stillProbeAfterVehicleMode = (o.obj("motion")?.optString("stillProbeAfterVehicleMode", d.stillProbeAfterVehicleMode)
+                    ?: d.stillProbeAfterVehicleMode).let { if (it in STILL_PROBE_AFTER_VEHICLE_MODES) it else "probe" },
                 fullTrackingWhileStill = o.obj("motion")?.optBoolean("fullTrackingWhileStill", d.fullTrackingWhileStill)
                     ?: d.fullTrackingWhileStill,
                 notification = NotificationSettings.from(o.obj("notification")),
