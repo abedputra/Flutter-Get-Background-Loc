@@ -151,6 +151,9 @@ void main() {
         m.onSpeed(0.0, 0.3, ts: _ms(s));
       }
       expect(m.state(_ms(199)), MotionState.still);
+      // 0.13.6 speed-evidence gate: a single sample needs IMU motion on the same
+      // fix (the real 21:39:34 WIB sample had IMU 0.345).
+      m.onImu(rms: 0.35, samples: 20, ts: _ms(214));
       m.onSpeed(2.2, 1.5, ts: _ms(214));
       expect(m.lastMovingDopplerTs, _ms(214));
       expect(m.state(_ms(214)), MotionState.still);

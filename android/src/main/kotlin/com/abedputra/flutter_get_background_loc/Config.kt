@@ -11,6 +11,9 @@ internal fun JSONObject.obj(key: String): JSONObject? = if (isNull(key)) null el
 /** Accepted `motion.stillProbeAfterVehicleMode` values. */
 internal val STILL_PROBE_AFTER_VEHICLE_MODES = setOf("periodicRequest", "alarmClock", "probe")
 
+/** Accepted `motion.stillProbeAfterVehicleBackupAlarm` values. */
+internal val STILL_PROBE_AFTER_VEHICLE_BACKUP_ALARMS = setOf("exact", "alarmClock", "off")
+
 internal object JsonUtil {
     fun toMap(o: JSONObject): Map<String, Any?> {
         val out = HashMap<String, Any?>()
@@ -224,6 +227,14 @@ internal data class ServiceConfig(
      * (0.13.4 behaviour). Unknown values fall back to `probe`.
      */
     val stillProbeAfterVehicleMode: String = "periodicRequest",
+    /**
+     * `periodicRequest` mode only: the backup probe alarm. `exact` (setExactAndAllowWhileIdle at
+     * interval + [stillProbeAfterVehicleBackupGraceMs]), `alarmClock` (setAlarmClock at the same
+     * time) or `off` (0.13.5: inexact unless [stillProbeUseExactAlarm], at twice the interval).
+     * Needs the exact-alarm permission; without it the 0.13.5 fallback is used.
+     */
+    val stillProbeAfterVehicleBackupAlarm: String = "exact",
+    val stillProbeAfterVehicleBackupGraceMs: Long = 15_000,
     /** Keep GNSS full-tracking measurements while the balanced/still priority is active. */
     val fullTrackingWhileStill: Boolean = false,
     val notification: NotificationSettings = NotificationSettings(),
@@ -286,6 +297,10 @@ internal data class ServiceConfig(
                     ?: d.stillProbeSignificantMotionMinGapMs).coerceAtLeast(10_000),
                 stillProbeAfterVehicleMode = (o.obj("motion")?.optString("stillProbeAfterVehicleMode", d.stillProbeAfterVehicleMode)
                     ?: d.stillProbeAfterVehicleMode).let { if (it in STILL_PROBE_AFTER_VEHICLE_MODES) it else "probe" },
+                stillProbeAfterVehicleBackupAlarm = (o.obj("motion")?.optString("stillProbeAfterVehicleBackupAlarm", d.stillProbeAfterVehicleBackupAlarm)
+                    ?: d.stillProbeAfterVehicleBackupAlarm).let { if (it in STILL_PROBE_AFTER_VEHICLE_BACKUP_ALARMS) it else "off" },
+                stillProbeAfterVehicleBackupGraceMs = (o.obj("motion")?.optLong("stillProbeAfterVehicleBackupGraceMs", d.stillProbeAfterVehicleBackupGraceMs)
+                    ?: d.stillProbeAfterVehicleBackupGraceMs).coerceIn(1_000, 600_000),
                 fullTrackingWhileStill = o.obj("motion")?.optBoolean("fullTrackingWhileStill", d.fullTrackingWhileStill)
                     ?: d.fullTrackingWhileStill,
                 notification = NotificationSettings.from(o.obj("notification")),

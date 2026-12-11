@@ -386,6 +386,8 @@ void main() {
     test('vehicle Doppler suspends the back-off and caps the interval for the window', () {
       final m = MotionTracker(const MotionConfig(stillProbeIntervalMs: 300000));
       final t = _ms(0);
+      // 0.13.6 speed-evidence gate: a single sample needs IMU motion on the same fix.
+      m.onImu(rms: 0.6, samples: 20, ts: t);
       m.onSpeed(8, 0.5, ts: t);
       expect(m.afterVehicleProbeCap(t + 60000), isTrue);
       expect(m.afterVehicleProbeIntervalMs(t + 60000), 120000);

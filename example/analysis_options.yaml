@@ -32,3 +32,7 @@ linter:
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
+formatter:
+  # Same line length as the package root and CI (dart format --line-length 100).
+  page_width: 100

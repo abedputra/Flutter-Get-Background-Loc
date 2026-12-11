@@ -1,3 +1,52 @@
+## 0.13.6
+
+From the 8–9 Dec 2026 field tests (real-data replays through the full pipeline of every field day
+from 29 Nov to 9 Dec, the treadmill run and the still sessions; 0.13.5 vs 0.13.6). Every behaviour
+change is configurable; defaults are documented in [`doc/configuration.md`](doc/configuration.md),
+[`doc/filtering.md`](doc/filtering.md) and [`doc/motion-and-power.md`](doc/motion-and-power.md).
+Odometer, published jumps, lag and sideways error are unchanged on all days before 9 Dec.
+
+* **A bad speed reading no longer boosts GNSS or restarts the after-vehicle window.** New
+  `motion.speedEvidenceQualityGate` (default **`true`**) with `speedEvidenceMaxAccuracyMeters`
+  (20 m), `speedEvidenceMinSatellites` (4, checked when reported), `speedEvidenceWarmUpMs` (5 s),
+  `speedEvidenceWarmUpAfterGapMs` (60 s), `speedEvidenceAgreeMps` (2.0 m/s),
+  `speedEvidenceAgreeRatio` (0.35), `speedEvidenceAgreeWindowMs` (30 s) and
+  `speedEvidenceImuMinRms` (0.15). A moving GNSS speed counts for the Doppler boost and for the
+  vehicle evidence of `stillProbeAfterVehicleWindowMs` only from an accurate fix, confirmed by IMU
+  motion on the same fix or by a second agreeing sample; a quiet phone's samples in the first 5 s
+  after a GNSS start count for neither. 9 Dec 08:42:42 WIB, a still phone at a probe start
+  reported 4.1 and 13.2 m/s with 31 / 29.5 m accuracy and IMU 0.015: in replay it no longer
+  boosts and the after-vehicle window is not restarted (9 Dec window time 108.9 -> 76.7 min).
+  Also dropped: two quiet single-sample spikes on 9 Dec, a 65 m indoor arrival fix on 7 Dec
+  18:31 WIB and the 29 Nov 11:09 still-run Doppler blip. Real drive-off boosts are unchanged
+  (30 Nov 18:32, 4 Dec 21:39:34, six on 7 Dec, 8 Dec 14:52:54 WIB, treadmill), and so is every
+  departure time. The motion state rules are not affected. `false` = 0.13.5.
+* **Exact backup alarm for the after-vehicle periodic request (Android).** New
+  `motion.stillProbeAfterVehicleBackupAlarm` (`exact` default, `alarmClock`, `off`) and
+  `stillProbeAfterVehicleBackupGraceMs` (15 s). On 8 and 9 Dec the `periodicRequest` fixes
+  stopped after 15–25 min of screen-off. When the exact-alarm permission is granted, the backup
+  probe is now armed with `setExactAndAllowWhileIdle` (or `setAlarmClock`) at interval + 15 s
+  after the last fix instead of an allow-while-idle alarm at twice the interval; without the
+  permission the 0.13.5 fallback is kept. New `lowPowerFix` status on every low-power fix
+  (`via=periodicRequest`, `probe:alarm`, `probe:timer`, `probe:significantMotion` or `balanced`,
+  plus the gap since the previous one), and the `stillProbeMode` status names the backup in use.
+  `alarmClock` is an opt-in for ROMs that align exact alarms (such as MIUI). A replay cannot
+  exercise Android alarms. On the 11 Dec 2026 field run on a phone whose ROM aligns exact alarms,
+  the `exact` backup fired on the ROM's 5-minute grid (about 2.5 min late); this is deferred.
+* **Short walks while parked are followed.** New `filter.lockRelocateNearMinDistanceMeters`
+  (default **50 m**, `0` = off), `lockRelocateNearMaxAccuracyMeters` (8 m),
+  `lockRelocateNearMinSatellites` (8), `lockRelocateNearMinGapMs` (60 s),
+  `lockRelocateSpanIntervalFactor` (1.5) and `lockRelocateMaxSpanLimitMs` (10 min). The lock
+  relocation needed a move of 150 m, so walks under 150 m in low power were never followed. After
+  at least 60 s without an accurate fix, when the last one was within 50 m of the pin, three
+  agreeing fixes with hAcc ≤ 8 m and ≥ 8 satellites farther than max(50 m, 10 × hAcc) now move
+  the pin; the run's span scales with the fix interval, so a 120 s cadence works. Indoor drift
+  seen at 1 Hz keeps the 150 m rule. The odometer is credited only with motion evidence, as in
+  0.13.5. 9 Dec replay: published point vs the phone's own accurate fixes, 09:17–09:30 WIB p50
+  57.2 m -> 2.4 m and 10:00–10:21 WIB p50 122.3 m -> 0.4 m; the 08:15–08:22 WIB walk is followed
+  when its last fixes arrive (08:21:09 WIB, 144 m). Still sessions stay at 0 m and the 7 Dec
+  indoor arrival and 8 Dec home indoor runs are unchanged.
+
 ## 0.13.5
 
 Fixes from the 29 Nov, 30 Nov, 2 Dec, 3 Dec, 4 Dec and 7 Dec 2026 field data (real-data replays through

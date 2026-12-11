@@ -89,6 +89,7 @@ is held, before the `stopTimeoutMs` still. From 0.13.5 the decision is
 | `motion.anchoredLowPowerDelayMs` | 90 s | anchored low power starts only once the anchor, or the stillness without motion evidence, is this old (a gap reset that re-forms the anchor mid-stop does not restart the delay; 0 = at once, the earlier behaviour). Short stops (lights, parking lots) keep 1 Hz, so a slow creep is followed. 4 Dec 21:04 WIB: low power came 21 s into a stop, the creep fixes that followed were sparse and rejected, and 80 m was dropped across the next GNSS gap. |
 | `motion.highAccuracyOnAnchorExit` | `true` | while anchored (state not still), a raw fix outside the anchor's exit radius returns to high accuracy for `highAccuracyBoostMs`; the fix itself is still judged by the anchor hold, so a lone bad fix costs one boost window and no distance. |
 | `motion.highAccuracyOnMovingDoppler` | `true` | in the still / low-power mode, one usable GNSS speed sample ≥ max(`gnssMovingSpeedMps`, `highAccuracyBoostMinSpeedMps`) returns to high accuracy (1 Hz) for `highAccuracyBoostMs`. The motion state does **not** change: leaving still still needs `gnssSpeedMinFixes` samples and the configured wake corroboration, so still = 0 m is unchanged; only the next samples come at 1 Hz instead of every ~14-30 s. 4 Dec 21:39 WIB: the car left at 21:39:34 with 2.2 m/s fixes at the still cadence and the first moving point came 29.7 s later. |
+| `motion.speedEvidenceQualityGate` | `true` | 0.13.6: a moving GNSS speed sample counts for the Doppler boost (`highAccuracyOnMovingDoppler`) and for the vehicle evidence of `stillProbeAfterVehicleWindowMs` only when its fix has hAcc ≤ `speedEvidenceMaxAccuracyMeters` (20 m), ≥ `speedEvidenceMinSatellites` (4) satellites used when reported, and either IMU RMS ≥ `speedEvidenceImuMinRms` (0.15) on the same fix or agreement with the previous moving sample (within max(`speedEvidenceAgreeMps` 2.0, `speedEvidenceAgreeRatio` 0.35 × the larger speed) and `speedEvidenceAgreeWindowMs` 30 s). In the `speedEvidenceWarmUpMs` (5 s) after the first fix following ≥ `speedEvidenceWarmUpAfterGapMs` (60 s) of silence, a quiet-IMU sample neither counts nor seeds agreement; a phone that moves still boosts at once. Replay: 9 Dec 08:42:42 WIB (31 m, IMU 0.015, 4.1 / 13.2 m/s) no longer boosts nor restarts the window; the drive-off boosts of 30 Nov, 4 Dec, 7 Dec and 8 Dec are unchanged. The motion state rules are not affected. `false` = 0.13.5. |
 | `motion.highAccuracyBoostMinSpeedMps` | 2.0 m/s | minimum speed for the Doppler boost (indoor still phones reported 1.0-1.3 m/s). |
 | `motion.highAccuracyBoostMs` | 30 s | how long a boost holds high accuracy after its last trigger. |
 
@@ -230,7 +231,7 @@ From 0.13.5, `motion.stillProbeAfterVehicleMode` (Android) chooses how the probe
 
 | Mode | What runs while low power is on | Doze / ROM alignment | Side effects |
 |---|---|---|---|
-| `periodicRequest` (default) | A fused `PRIORITY_HIGH_ACCURACY` request with interval and minimum interval `stillProbeAfterVehicleIntervalMs` (120 s), no distance filter, no batching. The alarm probe stays armed at twice the interval as a fallback. | Google Play services schedules the fixes for the foreground service; the app's own alarms are not needed. | GNSS runs for each 120 s fix (cost below). Fused provider only (`providerMode: 'gps'` uses `probe`). |
+| `periodicRequest` (default) | A fused `PRIORITY_HIGH_ACCURACY` request with interval and minimum interval `stillProbeAfterVehicleIntervalMs` (120 s), no distance filter, no batching. A backup probe alarm stays armed (0.13.6: see below). | Google Play services schedules the fixes for the foreground service; the app's own alarms are not needed. | GNSS runs for each 120 s fix (cost below). Fused provider only (`providerMode: 'gps'` uses `probe`). |
 | `alarmClock` | The balanced request plus a probe alarm armed with `AlarmManager.setAlarmClock`. | Not deferred by Doze and not aligned by the ROM. | Needs the exact-alarm permission (otherwise falls back to `probe`); Android shows the next-alarm indicator and the alarm can appear as the "next alarm" in the system UI. |
 | `probe` | 0.13.4 behaviour: balanced request, `setExactAndAllowWhileIdle` alarm and `Handler` timer, 20 s high-accuracy probe. | On 8 Dec 2026 MIUI placed the requested probe times on a 5-minute grid (08:52:36, 08:57:36, 09:02:36, ...). | None beyond the probe itself. |
 
@@ -250,6 +251,26 @@ an active receiver that is roughly 1.4-2.8 mAh per window for `probe`, 0.2-1 mAh
 duty-cycled `periodicRequest`, and 10-20 mAh at worst. The window only runs after vehicle
 evidence and only while low power is on; set `stillProbeAfterVehicleMode: 'probe'` or
 `stillProbeAfterVehicleWindowMs: 0` to opt out. iOS has no still probe and ignores the key.
+
+From 0.13.6, `motion.stillProbeAfterVehicleBackupAlarm` (default `exact`) backs the
+`periodicRequest` mode with an exact alarm: `setExactAndAllowWhileIdle` (`exact`) or
+`setAlarmClock` (`alarmClock`) at `stillProbeAfterVehicleIntervalMs` +
+`stillProbeAfterVehicleBackupGraceMs` (120 s + 15 s) after the last fix, which starts the normal
+20 s high-accuracy probe if the request delivered nothing. On 8 and 9 Dec 2026 the periodic
+request delivered every 120 s for only 15-25 min after the screen went off. The exact alarm needs
+the exact-alarm permission (`SCHEDULE_EXACT_ALARM`, declared by the plugin; on Android 14+ the
+user may need to allow "Alarms & reminders"); without it, or with `off`, the 0.13.5 fallback
+applies (an allow-while-idle alarm at twice the interval, inexact unless
+`stillProbeUseExactAlarm` and the permission allow it). The `stillProbeMode` status shows the
+backup in use (`backup=exact`, `alarmClock`, `inexact (no exact-alarm permission)` or `off`).
+
+Diagnostics: every low-power fix emits a `lowPowerFix` status, e.g.
+`via=periodicRequest;gapS=121;afterVehicle=true;backup=exact`. `via` is `periodicRequest` (the
+fused request), `probe:alarm` (the probe alarm fired while the CPU slept), `probe:timer` (the
+in-process timer), `probe:significantMotion` or `balanced`; a probe is reported once, on its
+first fix. `gapS` is the time since the previous low-power fix. Whether the exact backup keeps a
+120-135 s cadence through deep Doze on MIUI is not measured yet: it needs a field test (watch
+the share of `via=probe:alarm` and the `gapS` values after the screen has been off for 30 min).
 
 From 0.13.5, when the probe timer re-posts itself because a fix arrived recently, the probe
 alarm is re-armed as well, and a fix in low power moves the alarm out instead of cancelling it

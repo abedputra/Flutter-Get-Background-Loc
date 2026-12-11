@@ -122,6 +122,11 @@ class MotionTracker {
   int? _acquireTs;
   // Last vehicle evidence (MotionConfig.stillProbeAfterVehicleWindowMs).
   int? _lastVehicleTs;
+  // MotionConfig.speedEvidenceQualityGate: previous qualifying speed sample, IMU of this fix.
+  int? _speedEvPrevTs;
+  double? _speedEvPrevMps;
+  int? _lastImuTs;
+  int? _gnssStartTs; // first fix after >= speedEvidenceWarmUpAfterGapMs of silence
 
   // Wakes out of the stationary lock (still -> moving).
   int _wakeCount = 0;
@@ -237,6 +242,10 @@ class MotionTracker {
     _lastMovingDopplerTs = null;
     _acquireTs = null;
     _lastVehicleTs = null;
+    _speedEvPrevTs = null;
+    _speedEvPrevMps = null;
+    _lastImuTs = null;
+    _gnssStartTs = null;
     _wakeCount = 0;
     _lastWakeSource = null;
     _lastWakeTs = null;
@@ -280,7 +289,13 @@ class MotionTracker {
     _lastFixTs = ts;
     _trackingSince ??= ts;
     onImu(rms: fix.imuRms, samples: fix.imuSamples, ts: ts);
-    onSpeed(fix.speed, fix.speedAccuracy, ts: ts);
+    onSpeed(
+      fix.speed,
+      fix.speedAccuracy,
+      ts: ts,
+      horizontalAccuracy: fix.accuracy,
+      satellites: fix.usedInFix,
+    );
   }
 
   /// Native activity-recognition health (permission, registration, failures).
@@ -430,24 +445,30 @@ class MotionTracker {
 
   /// GNSS Doppler speed [mps] with its 1-sigma [accuracy] (m/s). Without a usable
   /// accuracy the sample is ignored and the input falls back to "unknown".
-  void onSpeed(double? mps, double? accuracy, {required int ts}) {
+  /// [horizontalAccuracy] (m) and [satellites] (used in fix) feed
+  /// [MotionConfig.speedEvidenceQualityGate]; unknown values are not checked.
+  void onSpeed(
+    double? mps,
+    double? accuracy, {
+    required int ts,
+    double? horizontalAccuracy,
+    int? satellites,
+  }) {
     _touch(ts);
     final last = _lastSpeedSampleTs;
     if (last == null || ts - last > _c.dopplerAcquireGapMs) _acquireTs = ts;
+    if (last == null || ts - last >= _c.speedEvidenceWarmUpAfterGapMs) _gnssStartTs = ts;
     _lastSpeedSampleTs = ts;
     if (!_c.gnssSpeedEnabled) return;
     // Any single usable moving-Doppler sample (also during a re-acquisition):
     // raises the location priority (MotionConfig.highAccuracyOnMovingDoppler),
     // never the motion state.
-    if (mps != null &&
-        mps >= math.max(_c.gnssMovingSpeedMps, _c.highAccuracyBoostMinSpeedMps) &&
-        _c.isUsableDopplerSpeed(mps, accuracy)) {
+    // Both need a sample that passes MotionConfig.speedEvidenceQualityGate (0.13.6).
+    final evidence = _speedEvidence(mps, accuracy, ts, horizontalAccuracy, satellites);
+    if (evidence && mps! >= math.max(_c.gnssMovingSpeedMps, _c.highAccuracyBoostMinSpeedMps)) {
       _lastMovingDopplerTs = ts;
     }
-    if (mps != null &&
-        _c.stillProbeVehicleSpeedMps > 0 &&
-        mps >= _c.stillProbeVehicleSpeedMps &&
-        _c.isUsableDopplerSpeed(mps, accuracy)) {
+    if (evidence && _c.stillProbeVehicleSpeedMps > 0 && mps! >= _c.stillProbeVehicleSpeedMps) {
       _lastVehicleTs = ts;
     }
     if (_c.dopplerWakeIgnoreAfterAcquireMs > 0 &&
@@ -492,6 +513,54 @@ class MotionTracker {
     }
   }
 
+  /// Whether a moving GNSS speed sample counts as evidence for the
+  /// high-accuracy boost and the after-vehicle window
+  /// ([MotionConfig.speedEvidenceQualityGate]): good position accuracy and
+  /// satellites, and either the IMU is not quiet or (outside the GNSS warm-up)
+  /// the previous moving sample agrees. Must run after [_gnssStartTs] is
+  /// updated for this sample.
+  bool _speedEvidence(double? mps, double? accuracy, int ts, double? hAcc, int? sats) {
+    final c = _c;
+    final candidate =
+        mps != null && mps >= c.gnssMovingSpeedMps && c.isUsableDopplerSpeed(mps, accuracy);
+    if (!candidate) {
+      // A still / unusable reading ends the run of consecutive moving samples.
+      if (mps != null) _speedEvPrevTs = _speedEvPrevMps = null;
+      return false;
+    }
+    if (!c.speedEvidenceQualityGate) return true;
+    final quality =
+        (c.speedEvidenceMaxAccuracyMeters <= 0 ||
+            hAcc == null ||
+            hAcc <= c.speedEvidenceMaxAccuracyMeters) &&
+        (c.speedEvidenceMinSatellites <= 0 || sats == null || sats >= c.speedEvidenceMinSatellites);
+    if (!quality) {
+      _speedEvPrevTs = _speedEvPrevMps = null;
+      return false;
+    }
+    final imu = _lastImuTs == ts && (_lastImuRms ?? 0) >= c.speedEvidenceImuMinRms;
+    final warmUp =
+        c.speedEvidenceWarmUpMs > 0 &&
+        _gnssStartTs != null &&
+        ts - _gnssStartTs! < c.speedEvidenceWarmUpMs;
+    if (warmUp && !imu) {
+      // Just after a GNSS start with a quiet phone: neither counts nor seeds agreement.
+      _speedEvPrevTs = _speedEvPrevMps = null;
+      return false;
+    }
+    final prevTs = _speedEvPrevTs, prev = _speedEvPrevMps;
+    final agrees =
+        prevTs != null &&
+        prev != null &&
+        ts > prevTs &&
+        ts - prevTs <= c.speedEvidenceAgreeWindowMs &&
+        (mps - prev).abs() <=
+            math.max(c.speedEvidenceAgreeMps, c.speedEvidenceAgreeRatio * math.max(mps, prev));
+    _speedEvPrevTs = ts;
+    _speedEvPrevMps = mps;
+    return imu || agrees;
+  }
+
   /// Position-based motion evidence (the filter saw fixes moving steadily away from a
   /// stationary anchor): resets the stop-timeout window so a drive that began before
   /// still does not freeze. Once the state is already [MotionState.still], GNSS
@@ -508,6 +577,7 @@ class MotionTracker {
     if (rms == null || (samples ?? 0) < _c.minImuSamples) return;
     _imuSeen = true;
     _lastImuRms = rms;
+    _lastImuTs = ts;
     final jitter = handJitterAgreement;
     final motionRms = jitter ? math.max(_c.imuMotionRms, _c.imuJitterMotionRms) : _c.imuMotionRms;
     final stillRms = jitter ? math.max(_c.imuStillRms, _c.imuJitterStillRms) : _c.imuStillRms;

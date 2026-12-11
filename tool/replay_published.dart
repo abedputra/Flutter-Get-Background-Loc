@@ -13,7 +13,8 @@
 //   REPLAY_MOTION_JSON='{"gnssSpeedMaxAccuracyMps":1.0}'
 //   REPLAY_DRIVE_JSON='{"vehicleModel":false}'
 // REPLAY_DEBUG_OUT=<path> also writes every raw fix (published or not) with the
-// decision, detail, motion state and still-for time (for bench debugging).
+// decision, detail, motion state, still-for time, low-power decision and whether
+// the after-vehicle probe window is open (for bench debugging).
 //
 // fixes.csv must have a header and a `kind` column; only rows with kind=raw are
 // fed to the engine. Required columns: fix_ms, lat, lon. Optional: accuracy_m,
@@ -81,7 +82,9 @@ void main(List<String> args) {
   );
   var n = 0;
   final dbgPath = env['REPLAY_DEBUG_OUT'];
-  final dbg = StringBuffer('fix_ms,emitted,decision,state,still_for_ms,odometer,detail,power\n');
+  final dbg = StringBuffer(
+    'fix_ms,emitted,decision,state,still_for_ms,odometer,detail,power,after_vehicle\n',
+  );
   for (final row in fixRows) {
     if (row['kind'] != 'raw') continue;
     final fixMs = int.parse(row['fix_ms']!);
@@ -129,6 +132,8 @@ void main(List<String> args) {
           (r.detail ?? '').replaceAll(',', ' '),
           // Location priority the runtime would request after this fix.
           pipeline?.lowPowerDecision(fixMs).reason ?? '',
+          // Inside the after-vehicle probe window (MotionConfig.stillProbeAfterVehicleWindowMs).
+          engine.motion.afterVehicleProbeCap(fixMs),
         ].join(','),
       );
     }

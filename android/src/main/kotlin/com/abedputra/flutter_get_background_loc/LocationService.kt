@@ -227,6 +227,10 @@ class LocationService : Service() {
     /** Probe interval requested by Dart while back-off is off (after-vehicle cap); 0 = config. */
     @Volatile private var probeOverrideMs = 0L
     private var sigMotion: SignificantMotionWake? = null
+    /** What started the current / next probe: `timer`, `alarm` or `significantMotion` (lowPowerFix status). */
+    private var probeTrigger = "timer"
+    private var probeFixReported = false
+    private var lastLowPowerFixElapsed = 0L
     private var lastSigMotionProbeAt = 0L
     /** Balanced request actually registered right now (false during a probe). */
     private val lowPowerNow get() = balancedPriority && !probing
@@ -274,9 +278,26 @@ class LocationService : Service() {
         }
     }
 
+    /** `periodicRequest` window with a working backup alarm (exact-alarm permission granted). */
+    private fun periodicBackupAlarm(): String? {
+        if (!periodicAfterVehicle) return null
+        val mode = config.stillProbeAfterVehicleBackupAlarm
+        if (mode == "off") return null
+        return if (RestartScheduler.canScheduleExactAlarms(this)) mode else null
+    }
+
+    /** Human-readable backup mechanism for the `stillProbeMode` status. */
+    private fun backupDescription(): String {
+        if (!periodicAfterVehicle) return "n/a"
+        val mode = config.stillProbeAfterVehicleBackupAlarm
+        if (mode == "off") return "off"
+        return if (RestartScheduler.canScheduleExactAlarms(this)) mode else "inexact (no exact-alarm permission)"
+    }
+
     private fun startProbe(reason: String, every: Long) {
         val h = handler ?: return
         probing = true
+        probeFixReported = false
         reRegisterRequest()
         val next = nextProbeIntervalLocked()
         EventBus.status("stillProbe", "$reason, high-accuracy probe for ${config.stillProbeDurationMs / 1000}s (intervalMs=$every, nextIntervalMs=$next)")
@@ -303,6 +324,7 @@ class LocationService : Service() {
         if (!probing && locationEnabled && now - lastSigMotionProbeAt >= config.stillProbeSignificantMotionMinGapMs) {
             lastSigMotionProbeAt = now
             handler?.removeCallbacks(silenceProbe)
+            probeTrigger = "significantMotion"
             startProbe("Significant motion in low power", effectiveProbeIntervalMs())
         }
         updateSignificantMotion() // one-shot sensor: re-arm
@@ -311,6 +333,7 @@ class LocationService : Service() {
     private val probeEnd = Runnable {
         if (!probing) return@Runnable
         probing = false
+        probeTrigger = "timer"
         // Dart did not ask for high priority during the probe: go back to the balanced request.
         if (balancedPriority && isRunning) {
             reRegisterRequest()
@@ -320,9 +343,15 @@ class LocationService : Service() {
 
     /**
      * Silence before a probe starts. In `periodicRequest` mode the fused request already asks for
-     * a fix every [every] ms, so the alarm probe is only a fallback at twice the interval.
+     * a fix every [every] ms, so the alarm probe is a backup: at interval + grace when an exact
+     * backup alarm can be armed ([Config.stillProbeAfterVehicleBackupAlarm]; Play services stopped
+     * delivering after 15-25 min of screen-off on 9 Dec 2026), else at twice the interval.
      */
-    private fun silenceWaitMs(every: Long): Long = if (periodicAfterVehicle) every * 2 else every
+    private fun silenceWaitMs(every: Long): Long = when {
+        !periodicAfterVehicle -> every
+        periodicBackupAlarm() != null -> every + config.stillProbeAfterVehicleBackupGraceMs
+        else -> every * 2
+    }
 
     /** Stores the Dart after-vehicle flag; true when it changed. */
     private fun setAfterVehicleWindow(active: Boolean): Boolean {
@@ -339,7 +368,7 @@ class LocationService : Service() {
         if (!probing) scheduleSilenceProbe()
         EventBus.status(
             "stillProbeMode",
-            if (afterVehicleWindow) "afterVehicle:$mode (periodic=${periodicAfterVehicle})" else "default",
+            if (afterVehicleWindow) "afterVehicle:$mode (periodic=${periodicAfterVehicle}, backup=${backupDescription()})" else "default",
         )
     }
 
@@ -421,7 +450,8 @@ class LocationService : Service() {
         runCatching { am.cancel(probeServiceAlarmIntent()) }
         val pi = probeBroadcastAlarmIntent()
         val canExact = RestartScheduler.canScheduleExactAlarms(this)
-        if (afterVehicleWindow && config.stillProbeAfterVehicleMode == "alarmClock" && canExact) {
+        val backup = periodicBackupAlarm()
+        if (canExact && ((afterVehicleWindow && config.stillProbeAfterVehicleMode == "alarmClock") || backup == "alarmClock")) {
             // setAlarmClock is never deferred by Doze nor batched by ROM alarm alignment (MIUI put
             // the exact allow-while-idle probe on a 5-minute grid on 8 Dec 2026). Android shows
             // the next-alarm indicator while it is set.
@@ -430,7 +460,7 @@ class LocationService : Service() {
             }.isSuccess
             if (ok) return
         }
-        val useExact = config.stillProbeUseExactAlarm && canExact
+        val useExact = (config.stillProbeUseExactAlarm || backup == "exact") && canExact
         runCatching {
             if (useExact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
@@ -476,6 +506,7 @@ class LocationService : Service() {
         handler?.removeCallbacks(probeEnd)
         cancelProbeAlarm()
         probing = false
+        probeTrigger = "timer"
     }
 
     /// Runs the silence probe now (the alarm fired while the CPU was asleep).
@@ -484,7 +515,12 @@ class LocationService : Service() {
         h.removeCallbacks(silenceProbe)
         if (!isRunning || !balancedPriority || probing || !locationEnabled) return
         if (effectiveProbeIntervalMs() <= 0) return
-        silenceProbe.run()
+        probeTrigger = "alarm"
+        try {
+            silenceProbe.run()
+        } finally {
+            if (!probing) probeTrigger = "timer"
+        }
     }
 
     private fun reRegisterRequest() {
@@ -914,6 +950,7 @@ class LocationService : Service() {
         if (balancedPriority == balanced && (!balanced || (balancedIntervalMs == interval && balancedMinDistance == distance))) return false
         cancelSilenceProbe()
         balancedPriority = balanced
+        if (!balanced) lastLowPowerFixElapsed = 0L
         balancedActive = balanced
         balancedIntervalMs = interval
         balancedMinDistance = distance
@@ -1043,11 +1080,30 @@ class LocationService : Service() {
             GnssFixClock.record(this, lastFixAt)
         }
         lastFixElapsed = SystemClock.elapsedRealtime()
+        reportLowPowerFix()
         rearmProbeAlarmAfterFix()
         fixCount++
         // RAW only. Buffered natively until the background isolate is ready.
         EventBus.toBackground(mapOf("type" to "location", "fix" to fix.toMap()))
         updateNotification(fix)
+    }
+
+    /**
+     * Diagnostic: which mechanism delivered a low-power fix (`lowPowerFix` status). Probe fixes
+     * are reported once per probe (the first fix); request fixes every time.
+     */
+    private fun reportLowPowerFix() {
+        if (!balancedPriority) return
+        val via = when {
+            probing -> if (probeFixReported) return else "probe:$probeTrigger"
+            periodicAfterVehicle -> "periodicRequest"
+            else -> "balanced"
+        }
+        if (probing) probeFixReported = true
+        val now = lastFixElapsed
+        val gap = if (lastLowPowerFixElapsed > 0) (now - lastLowPowerFixElapsed) / 1000 else -1
+        lastLowPowerFixElapsed = now
+        EventBus.status("lowPowerFix", "via=$via;gapS=$gap;afterVehicle=$afterVehicleWindow;backup=${backupDescription()}")
     }
 
     // ---------------------------------------------------------------- wakelock

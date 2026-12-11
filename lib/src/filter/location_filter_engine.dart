@@ -291,6 +291,14 @@ class LocationFilterEngine {
   int? _relocFarSinceTs; // first far fix since then
   bool _relocDopplerEvidence = false; // usable moving Doppler on an accurate far fix
   bool _relocMotionEvidence = false; // IMU / activity motion seen during the far episode
+  // Short relocation after an unobserved interval ([FilterConfig.lockRelocateNearMinDistanceMeters]).
+  int? _lastAccurateObsTs; // last raw fix with accuracy <= lockRelocateMaxAccuracyMeters
+  int? _obsGapMs; // time from that fix to the current one
+  bool _lastAccurateObsNear =
+      false; // that fix was within lockRelocateNearMinDistanceMeters of the pin
+  bool _prevObsNear = false; // _lastAccurateObsNear before the current fix
+  bool _relocNearEpisode = false; // far episode began after an unobserved interval
+  int? _relocNearGapMs; // that unobserved interval
   // Post-gap confirmation ([FilterConfig.postGapConfirmEnabled]).
   int? _postGapSinceMs;
   LocationFix? _postGapRef;
@@ -659,6 +667,20 @@ class LocationFilterEngine {
       );
     }
     _fixSeq++;
+    {
+      final prevObs = _lastAccurateObsTs;
+      _obsGapMs = prevObs == null ? null : ts - prevObs;
+      _prevObsNear = _lastAccurateObsNear;
+      final a = fix.accuracy;
+      if (a != null && a <= c.lockRelocateMaxAccuracyMeters) {
+        _lastAccurateObsTs = ts;
+        final pin = _lastOutput;
+        _lastAccurateObsNear =
+            pin != null &&
+            haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude) <=
+                c.lockRelocateNearMinDistanceMeters;
+      }
+    }
     // Sample the lock before this fix's IMU / AR / Doppler can clear it, so a
     // corroborated wake still arms the lock-release gate.
     final primed = _primedTs == ts;
@@ -2064,6 +2086,8 @@ class LocationFilterEngine {
     _relocFarSinceTs = null;
     _relocDopplerEvidence = false;
     _relocMotionEvidence = false;
+    _relocNearEpisode = false;
+    _relocNearGapMs = null;
   }
 
   /// Weighted centre (lat, lng) and best accuracy of the relocation run.
@@ -2103,16 +2127,55 @@ class LocationFilterEngine {
       return null;
     }
     final d = haversineMeters(pin.latitude, pin.longitude, fix.latitude, fix.longitude);
-    if (d <= c.lockRelocateMinDistanceMeters) {
+    final nearMin = c.lockRelocateNearMinDistanceMeters;
+    final nearOn = nearMin > 0 && nearMin < c.lockRelocateMinDistanceMeters;
+    // With the short rule on, "near the pin" is within nearMin; otherwise within the long rule.
+    if (d <= (nearOn ? nearMin : c.lockRelocateMinDistanceMeters)) {
       // Near the pin: the teleport guard measures from here.
       _relocNearTs = ts;
       _relocFarSinceTs = null;
       _relocDopplerEvidence = false;
       _relocMotionEvidence = false;
+      _relocNearEpisode = false;
       _relocBuf.clear();
       return null;
     }
-    if (d <= math.max(c.lockRelocateMinDistanceMeters, c.lockRelocateAccuracyFactor * acc)) {
+    if (_relocFarSinceTs == null) {
+      // A far episode begins: short relocation only after an unobserved interval
+      // (a walk between sparse fixes appears as a jump; indoor drift grows at 1 Hz).
+      // The last accurate fix before the gap must have agreed with the pin: a
+      // cluster already seen drifting away at 1 Hz is not a walk (7 Dec 18:10 WIB).
+      _relocNearEpisode =
+          nearOn && _prevObsNear && _obsGapMs != null && _obsGapMs! >= c.lockRelocateNearMinGapMs;
+      _relocNearGapMs = _relocNearEpisode ? _obsGapMs : null;
+    }
+    final shortBand = d <= c.lockRelocateMinDistanceMeters;
+    if (shortBand) {
+      final sats = fix.usedInFix;
+      final nearQuality =
+          !coarse &&
+          fix.accuracy != null &&
+          acc <= c.lockRelocateNearMaxAccuracyMeters &&
+          (c.lockRelocateNearMinSatellites <= 0 ||
+              sats == null ||
+              sats >= c.lockRelocateNearMinSatellites);
+      if (!_relocNearEpisode) {
+        // Continuous observation: the 150 m rule applies and this fix is "near"
+        // as in 0.13.5 (the teleport guard measures from here).
+        _relocNearTs = ts;
+        _relocFarSinceTs = null;
+        _relocDopplerEvidence = false;
+        _relocMotionEvidence = false;
+        _relocBuf.clear();
+        return null;
+      }
+      _relocFarSinceTs ??= ts;
+      if (d <= math.max(nearMin, c.lockRelocateAccuracyFactor * acc) || !nearQuality) {
+        // Inside its own accuracy radius or not accurate enough: neither counts nor breaks.
+        _noteRelocEvidence(fix, ts, acc, coarse);
+        return null;
+      }
+    } else if (d <= math.max(c.lockRelocateMinDistanceMeters, c.lockRelocateAccuracyFactor * acc)) {
       _relocBuf.clear();
       return null;
     }
@@ -2120,9 +2183,17 @@ class LocationFilterEngine {
     _noteRelocEvidence(fix, ts, acc, coarse);
     // An inaccurate fix neither counts nor breaks the run.
     if (coarse || fix.accuracy == null || acc > c.lockRelocateMaxAccuracyMeters) return null;
+    final prevBufTs = _relocBuf.isEmpty ? null : _relocBuf.last.timestamp.millisecondsSinceEpoch;
     _relocBuf.add(fix);
-    while (_relocBuf.isNotEmpty &&
-        ts - _relocBuf.first.timestamp.millisecondsSinceEpoch > c.lockRelocateMaxSpanMs) {
+    var span = c.lockRelocateMaxSpanMs;
+    if (c.lockRelocateSpanIntervalFactor > 0 && prevBufTs != null && c.lockRelocateMinFixes > 1) {
+      // Sparse fixes (low power, probes): the run may span (n - 1) intervals.
+      final scaled =
+          (c.lockRelocateSpanIntervalFactor * (c.lockRelocateMinFixes - 1) * (ts - prevBufTs))
+              .round();
+      span = math.max(span, math.min(scaled, math.max(c.lockRelocateMaxSpanLimitMs, span)));
+    }
+    while (_relocBuf.isNotEmpty && ts - _relocBuf.first.timestamp.millisecondsSinceEpoch > span) {
       _relocBuf.removeAt(0);
     }
     while (_relocBuf.length > 1 && !_relocAgrees()) {
@@ -2138,6 +2209,7 @@ class LocationFilterEngine {
       if (dt <= 0 || moved / dt > c.lockRelocateMaxSpeedMps) return null;
     }
     final n = _relocBuf.length;
+    final nearGap = _relocNearGapMs;
     // Credit the distance only when the episode showed the phone moving:
     // stationary indoor fixes can agree on a point far from a stale pin.
     final credit =
@@ -2191,6 +2263,7 @@ class LocationFilterEngine {
       null,
       null,
       'lock relocated ${moved.toStringAsFixed(0)} m onto $n agreeing fixes'
+      '${moved <= c.lockRelocateMinDistanceMeters ? ' (short, after ${((nearGap ?? 0) / 1000).round()} s unobserved)' : ''}'
       '${credit ? ' (odometered)' : (c.lockRelocateCreditOdometer ? ' (not odometered: no motion evidence)' : '')}',
     );
   }

@@ -142,6 +142,12 @@ class FilterConfig {
     this.lockRelocateCreditMinSpeedMps = 1.0,
     this.lockRelocateCreditMotionWindowMs = 30000,
     this.lockRelocateMaxSpeedMps = 15.0,
+    this.lockRelocateNearMinDistanceMeters = 50.0,
+    this.lockRelocateNearMaxAccuracyMeters = 8.0,
+    this.lockRelocateNearMinSatellites = 8,
+    this.lockRelocateNearMinGapMs = 60000,
+    this.lockRelocateSpanIntervalFactor = 1.5,
+    this.lockRelocateMaxSpanLimitMs = 600000,
     this.odometerGapBridgeAwaitAccurate = true,
     this.odometerGapBridgeAwaitMs = 60000,
     this.odometerGapBridgeDopplerEvidence = true,
@@ -682,8 +688,52 @@ class FilterConfig {
   /// weighted centre (default 50).
   final double lockRelocateClusterMeters;
 
-  /// The whole run must fit in this many ms (default 180000).
+  /// The whole run must fit in this many ms (default 180000). With sparse
+  /// fixes the span grows, see [lockRelocateSpanIntervalFactor].
   final int lockRelocateMaxSpanMs;
+
+  /// Short relocation after an unobserved interval (0.13.6). A run whose far
+  /// episode began at least [lockRelocateNearMinGapMs] after the previous
+  /// accurate fix (the phone was not observed, for example between low-power
+  /// fixes or probes), when that previous fix was itself within this distance
+  /// of the pin (a cluster already seen drifting away is not a walk), may move
+  /// the pin when it lies farther than
+  /// max(this, [lockRelocateAccuracyFactor] x hAcc) instead of
+  /// [lockRelocateMinDistanceMeters]. Its fixes between this distance and
+  /// [lockRelocateMinDistanceMeters] must have accuracy at most
+  /// [lockRelocateNearMaxAccuracyMeters] and at least
+  /// [lockRelocateNearMinSatellites] satellites (when reported). Continuous
+  /// tracking keeps the 150 m rule, because indoor drift grows gradually from
+  /// the pin (7 Dec 2026 at home: 3 m fixes up to 113 m away at 1 Hz) while a
+  /// walk between sparse fixes shows up as a jump (9 Dec 2026 08:17 and 09:17
+  /// WIB: 3 m fixes 60-150 m away after 2-5 min without a fix). Odometer credit
+  /// still follows [lockRelocateCreditRequiresMotion]. Default 50 m; 0 = off.
+  final double lockRelocateNearMinDistanceMeters;
+
+  /// Worst accuracy (m) of a fix between [lockRelocateNearMinDistanceMeters]
+  /// and [lockRelocateMinDistanceMeters] that counts toward a short relocation
+  /// (default 8). A worse fix neither counts nor breaks the run.
+  final double lockRelocateNearMaxAccuracyMeters;
+
+  /// Satellites used in the fix needed by a short relocation fix, checked only
+  /// when the platform reports `usedInFix` (default 8; 0 = off).
+  final int lockRelocateNearMinSatellites;
+
+  /// Unobserved time (ms) before the far episode that enables a short
+  /// relocation: no fix with accuracy at most [lockRelocateMaxAccuracyMeters]
+  /// for at least this long (default 60000).
+  final int lockRelocateNearMinGapMs;
+
+  /// Span scaling for sparse fixes: the run may span up to
+  /// this x ([lockRelocateMinFixes] - 1) x the interval between its last two
+  /// fixes, at least [lockRelocateMaxSpanMs] and at most
+  /// [lockRelocateMaxSpanLimitMs] (default 1.5; 0 = fixed span). With fixes
+  /// every 110 s three agreeing fixes span about 220 s, more than the fixed
+  /// 180 s (9 Dec 2026 08:17-08:21 WIB).
+  final double lockRelocateSpanIntervalFactor;
+
+  /// Upper limit (ms) of the scaled span (default 600000).
+  final int lockRelocateMaxSpanLimitMs;
 
   /// Credit the straight line from the old pin to the relocated point to the
   /// odometer at the moment of relocation (default true), so the distance is
@@ -907,6 +957,12 @@ class FilterConfig {
     'lockRelocateCreditMinSpeedMps': lockRelocateCreditMinSpeedMps,
     'lockRelocateCreditMotionWindowMs': lockRelocateCreditMotionWindowMs,
     'lockRelocateMaxSpeedMps': lockRelocateMaxSpeedMps,
+    'lockRelocateNearMinDistanceMeters': lockRelocateNearMinDistanceMeters,
+    'lockRelocateNearMaxAccuracyMeters': lockRelocateNearMaxAccuracyMeters,
+    'lockRelocateNearMinSatellites': lockRelocateNearMinSatellites,
+    'lockRelocateNearMinGapMs': lockRelocateNearMinGapMs,
+    'lockRelocateSpanIntervalFactor': lockRelocateSpanIntervalFactor,
+    'lockRelocateMaxSpanLimitMs': lockRelocateMaxSpanLimitMs,
     'odometerGapBridgeAwaitAccurate': odometerGapBridgeAwaitAccurate,
     'odometerGapBridgeAwaitMs': odometerGapBridgeAwaitMs,
     'odometerGapBridgeDopplerEvidence': odometerGapBridgeDopplerEvidence,
@@ -1109,6 +1165,24 @@ class FilterConfig {
         d.lockRelocateCreditMotionWindowMs,
       ),
       lockRelocateMaxSpeedMps: dd('lockRelocateMaxSpeedMps', d.lockRelocateMaxSpeedMps),
+      lockRelocateNearMinDistanceMeters: dd(
+        'lockRelocateNearMinDistanceMeters',
+        d.lockRelocateNearMinDistanceMeters,
+      ),
+      lockRelocateNearMaxAccuracyMeters: dd(
+        'lockRelocateNearMaxAccuracyMeters',
+        d.lockRelocateNearMaxAccuracyMeters,
+      ),
+      lockRelocateNearMinSatellites: ii(
+        'lockRelocateNearMinSatellites',
+        d.lockRelocateNearMinSatellites,
+      ),
+      lockRelocateNearMinGapMs: ii('lockRelocateNearMinGapMs', d.lockRelocateNearMinGapMs),
+      lockRelocateSpanIntervalFactor: dd(
+        'lockRelocateSpanIntervalFactor',
+        d.lockRelocateSpanIntervalFactor,
+      ),
+      lockRelocateMaxSpanLimitMs: ii('lockRelocateMaxSpanLimitMs', d.lockRelocateMaxSpanLimitMs),
       odometerGapBridgeAwaitAccurate:
           m['odometerGapBridgeAwaitAccurate'] as bool? ?? d.odometerGapBridgeAwaitAccurate,
       odometerGapBridgeAwaitMs: ii('odometerGapBridgeAwaitMs', d.odometerGapBridgeAwaitMs),
@@ -1891,6 +1965,17 @@ class MotionConfig {
     this.stillProbeVehicleSpeedMps = 4.0,
     this.stillProbeSignificantMotionWake = true,
     this.stillProbeSignificantMotionMinGapMs = 60000,
+    this.speedEvidenceQualityGate = true,
+    this.speedEvidenceMaxAccuracyMeters = 20.0,
+    this.speedEvidenceMinSatellites = 4,
+    this.speedEvidenceWarmUpMs = 5000,
+    this.speedEvidenceWarmUpAfterGapMs = 60000,
+    this.speedEvidenceAgreeMps = 2.0,
+    this.speedEvidenceAgreeRatio = 0.35,
+    this.speedEvidenceAgreeWindowMs = 30000,
+    this.speedEvidenceImuMinRms = 0.15,
+    this.stillProbeAfterVehicleBackupAlarm = 'exact',
+    this.stillProbeAfterVehicleBackupGraceMs = 15000,
   });
 
   /// Android Activity Recognition Transition API (needs the ACTIVITY_RECOGNITION
@@ -2245,6 +2330,80 @@ class MotionConfig {
   /// [stillProbeSignificantMotionWake] (default 60000).
   final int stillProbeSignificantMotionMinGapMs;
 
+  /// Quality gate for GNSS speed used as evidence outside the motion state
+  /// (0.13.6): the moving-Doppler high-accuracy boost
+  /// ([highAccuracyOnMovingDoppler]) and the vehicle evidence of
+  /// [stillProbeAfterVehicleWindowMs] ([stillProbeVehicleSpeedMps]). A usable
+  /// speed sample counts only when its fix has accuracy at most
+  /// [speedEvidenceMaxAccuracyMeters], at least [speedEvidenceMinSatellites]
+  /// satellites (when reported), and either the fix's IMU RMS is at least
+  /// [speedEvidenceImuMinRms] or the previous sample agrees
+  /// ([speedEvidenceAgreeMps], [speedEvidenceAgreeRatio],
+  /// [speedEvidenceAgreeWindowMs]) outside the GNSS warm-up
+  /// ([speedEvidenceWarmUpMs]). 9 Dec 2026 08:42:42-44 WIB, a still phone at
+  /// the start of a probe reported 4.1 and 13.2 m/s with 31 / 29.5 m accuracy
+  /// and IMU 0.015: it boosted GNSS for 32 s and restarted the 30 min
+  /// after-vehicle window. The motion state rules are unchanged. Default true;
+  /// false = 0.13.5 behaviour.
+  final bool speedEvidenceQualityGate;
+
+  /// Worst fix accuracy (m) for [speedEvidenceQualityGate] (default 20; 0 =
+  /// off; an unknown accuracy is not checked).
+  final double speedEvidenceMaxAccuracyMeters;
+
+  /// Satellites used in the fix for [speedEvidenceQualityGate], checked only
+  /// when the platform reports `usedInFix` (default 4; 0 = off).
+  final int speedEvidenceMinSatellites;
+
+  /// Speed samples within this many ms of the first fix after a silence of at
+  /// least [speedEvidenceWarmUpAfterGapMs] (GNSS start, for example a still
+  /// probe) count for [speedEvidenceQualityGate] only when the IMU is not quiet
+  /// (>= [speedEvidenceImuMinRms]); a quiet phone's warm-up samples neither
+  /// count nor seed the two-sample agreement (default 5000; 0 = off). A real
+  /// drive-off moves the phone, so its first fix after a probe gap still boosts.
+  final int speedEvidenceWarmUpMs;
+
+  /// Silence (ms) before a fix that starts the [speedEvidenceWarmUpMs] window
+  /// (default 60000). Shorter gaps (sparse low-power fixes every 10-30 s) do
+  /// not restart it, so a car pulling away at that cadence still boosts (4 Dec
+  /// 2026 21:39:34 WIB, 2.2 m/s at a 14 s cadence).
+  final int speedEvidenceWarmUpAfterGapMs;
+
+  /// Two consecutive samples agree when they differ by at most
+  /// max(this, [speedEvidenceAgreeRatio] x the larger one) m/s (default 2.0).
+  final double speedEvidenceAgreeMps;
+
+  /// Relative tolerance of [speedEvidenceAgreeMps] (default 0.35).
+  final double speedEvidenceAgreeRatio;
+
+  /// The previous sample must be at most this old (ms) to agree (default
+  /// 30000).
+  final int speedEvidenceAgreeWindowMs;
+
+  /// IMU RMS (m/s²) on the same fix that confirms a single sample without
+  /// agreement (default 0.15, the still threshold [imuStillRms]).
+  final double speedEvidenceImuMinRms;
+
+  /// Android, [stillProbeAfterVehicleMode] `periodicRequest`: alarm that backs
+  /// the periodic request when the fused provider stops delivering (on 8 and
+  /// 9 Dec 2026 it delivered every 120 s for only 15-25 min after the screen
+  /// went off). `exact` (default) arms `setExactAndAllowWhileIdle`,
+  /// `alarmClock` arms `setAlarmClock` (not deferred or aligned by the ROM;
+  /// Android shows the next-alarm indicator), both at
+  /// [stillProbeAfterVehicleIntervalMs] + [stillProbeAfterVehicleBackupGraceMs]
+  /// after the last fix, and need the exact-alarm permission
+  /// (`SCHEDULE_EXACT_ALARM`, declared by the plugin; on Android 14+ the user
+  /// may have to allow "Alarms & reminders"). Without the permission, or
+  /// with `off`, the 0.13.5 fallback applies (allow-while-idle alarm at twice
+  /// the interval). Each low-power fix reports how it arrived in a
+  /// `lowPowerFix` status (`via=periodicRequest`, `via=probe:alarm`, ...).
+  /// iOS ignores this. Needs a field test: a replay cannot show it.
+  final String stillProbeAfterVehicleBackupAlarm;
+
+  /// Grace (ms) added to the interval before the backup alarm starts a probe
+  /// (default 15000).
+  final int stillProbeAfterVehicleBackupGraceMs;
+
   /// A fix arriving more than this long (ms) after the previous one counts as a
   /// GNSS (re-)acquisition for [dopplerWakeIgnoreAfterAcquireMs].
   final int dopplerAcquireGapMs;
@@ -2357,6 +2516,17 @@ class MotionConfig {
     'stillProbeVehicleSpeedMps': stillProbeVehicleSpeedMps,
     'stillProbeSignificantMotionWake': stillProbeSignificantMotionWake,
     'stillProbeSignificantMotionMinGapMs': stillProbeSignificantMotionMinGapMs,
+    'speedEvidenceQualityGate': speedEvidenceQualityGate,
+    'speedEvidenceMaxAccuracyMeters': speedEvidenceMaxAccuracyMeters,
+    'speedEvidenceMinSatellites': speedEvidenceMinSatellites,
+    'speedEvidenceWarmUpMs': speedEvidenceWarmUpMs,
+    'speedEvidenceWarmUpAfterGapMs': speedEvidenceWarmUpAfterGapMs,
+    'speedEvidenceAgreeMps': speedEvidenceAgreeMps,
+    'speedEvidenceAgreeRatio': speedEvidenceAgreeRatio,
+    'speedEvidenceAgreeWindowMs': speedEvidenceAgreeWindowMs,
+    'speedEvidenceImuMinRms': speedEvidenceImuMinRms,
+    'stillProbeAfterVehicleBackupAlarm': stillProbeAfterVehicleBackupAlarm,
+    'stillProbeAfterVehicleBackupGraceMs': stillProbeAfterVehicleBackupGraceMs,
   };
 
   /// Builds a MotionConfig from a map; missing keys keep their defaults.
@@ -2491,6 +2661,38 @@ class MotionConfig {
         m,
         'stillProbeSignificantMotionMinGapMs',
         d.stillProbeSignificantMotionMinGapMs,
+      ),
+      speedEvidenceQualityGate: _bb(m, 'speedEvidenceQualityGate', d.speedEvidenceQualityGate),
+      speedEvidenceMaxAccuracyMeters: _dd(
+        m,
+        'speedEvidenceMaxAccuracyMeters',
+        d.speedEvidenceMaxAccuracyMeters,
+      ),
+      speedEvidenceMinSatellites: _ii(
+        m,
+        'speedEvidenceMinSatellites',
+        d.speedEvidenceMinSatellites,
+      ),
+      speedEvidenceWarmUpMs: _ii(m, 'speedEvidenceWarmUpMs', d.speedEvidenceWarmUpMs),
+      speedEvidenceWarmUpAfterGapMs: _ii(
+        m,
+        'speedEvidenceWarmUpAfterGapMs',
+        d.speedEvidenceWarmUpAfterGapMs,
+      ),
+      speedEvidenceAgreeMps: _dd(m, 'speedEvidenceAgreeMps', d.speedEvidenceAgreeMps),
+      speedEvidenceAgreeRatio: _dd(m, 'speedEvidenceAgreeRatio', d.speedEvidenceAgreeRatio),
+      speedEvidenceAgreeWindowMs: _ii(
+        m,
+        'speedEvidenceAgreeWindowMs',
+        d.speedEvidenceAgreeWindowMs,
+      ),
+      speedEvidenceImuMinRms: _dd(m, 'speedEvidenceImuMinRms', d.speedEvidenceImuMinRms),
+      stillProbeAfterVehicleBackupAlarm:
+          m['stillProbeAfterVehicleBackupAlarm'] as String? ?? d.stillProbeAfterVehicleBackupAlarm,
+      stillProbeAfterVehicleBackupGraceMs: _ii(
+        m,
+        'stillProbeAfterVehicleBackupGraceMs',
+        d.stillProbeAfterVehicleBackupGraceMs,
       ),
     );
   }
